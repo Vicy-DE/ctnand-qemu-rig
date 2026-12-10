@@ -1,0 +1,6 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	secs	note
+1	CUT	0	7	908	lower page program block 58 page 111 -> damaged page 111	0/0	9	
+2	CUT	7	21	538	lower page program block 62 page 153 -> damaged page 153	0/0	10	
+3	CUT	28	48	1201	lower page program block 70 page 3 -> damaged page 3	0/0	14	
+4	CUT	76	6	264	upper page program block 72 page 134 -> damaged pages 134 (target) and 131 (partner lower)	0/0	8	
+5	VERIFY-FAIL	-	0	-	-	0/0	7	mount ubi0:rootfs failed

@@ -1,0 +1,1062 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * simmlc - TEST-ONLY MTD device emulating an MLC NAND with paired pages and
+ * power-cut damage, persisted on a block device (virtio disk in QEMU).
+ *
+ * It drives no hardware. It only opens a block device file (param "disk"),
+ * so that the simulated flash content survives QEMU restarts.
+ *
+ * Geometry (defaults): writesize 8192, 256 pages/block, oobsize 128 with an
+ * AUTO-layout free region of 32 bytes (bytes 2..33), block count = "blocks".
+ *
+ * Pairing ("dist3"), per block of ppb pages:
+ *   lower pages: 0 and odd pages except ppb-1
+ *   upper pages: even pages >= 2, plus ppb-1
+ *   partner(2) = 0, partner(ppb-1) = ppb-3, partner(n) = n-3 otherwise.
+ *
+ * Rules checked (violations log "SIMMLC RULE VIOLATION" + stack):
+ *   - pages in a block are programmed in strictly ascending order, each once
+ *     per erase cycle
+ *   - a block whose erase was interrupted must be erased again before use
+ *   - no programs into blocks marked bad
+ *
+ * Power cut: the "cut_after" / "cut_random" params arm a countdown over
+ * program (per page) and erase (per block) operations. When it expires the
+ * operation in flight is replaced by the damage model:
+ *   upper-page program -> target and its partner lower page DAMAGED
+ *   lower-page program -> target DAMAGED
+ *   erase              -> each page randomly ERASED or DAMAGED (erase_damage_pct)
+ * the backing store is synced and emergency_restart() is called. Reads of a
+ * DAMAGED page return -EBADMSG (uncorrectable ECC) until the block is erased.
+ *
+ * Backing store layout (native endian, armhf only):
+ *   0          header (struct sm_hdr), 4 KiB
+ *   4 KiB      block table (struct sm_blk per block)
+ *   aligned    page state table (1 byte per page)
+ *   aligned    OOB area (oobsize bytes per page)
+ *   1 MiB al.  data area (writesize bytes per page)
+ * Every program / erase / markbad is written through and vfs_fsync()ed.
+ *
+ * Rig-plumbing variants (not for testing mlcguard):
+ *   slc_mode=1  export "<name>-slc", type NANDFLASH, using only the lower page
+ *               of each pair (erasesize halved) - an ideal SLC-on-MLC baseline
+ *   slc_part=1  export "<name>-slc" as a kernel MTD_SLC_ON_MLC_EMULATION
+ *               partition (exercises mtdcore's own SLC emulation)
+ */
+#define pr_fmt(fmt) "simmlc: " fmt
+
+#include <linux/debugfs.h>
+#include <linux/err.h>
+#include <linux/file.h>
+#include <linux/fs.h>
+#include <linux/kernel.h>
+#include <linux/log2.h>
+#include <linux/module.h>
+#include <linux/moduleparam.h>
+#include <linux/mtd/mtd.h>
+#include <linux/mtd/partitions.h>
+#include <linux/mutex.h>
+#include <linux/random.h>
+#include <linux/reboot.h>
+#include <linux/sched/mm.h>
+#include <linux/seq_file.h>
+#include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/vmalloc.h>
+
+#define SM_MAGIC	"SIMMLC01"
+#define SM_VERSION	2
+#define SM_NONE		0xffff
+
+enum sm_page_state {
+	PS_PROGRAMMED	= 0x01,
+	PS_DAMAGED	= 0x02,
+	PS_ERASED	= 0xff,
+};
+
+struct sm_hdr {
+	char magic[8];
+	u32 version;
+	u32 blocks, ppb, writesize, oobsize, oobfree;
+	u32 loads;		/* module loads on this store ("boots") */
+	u32 cuts;		/* power cuts injected so far */
+	u32 violations;		/* rule violations so far */
+	u64 total_ops;		/* program + erase ops over all loads */
+	u32 slc_mode;		/* store was created with slc_mode=1 */
+};
+
+struct sm_blk {
+	u8 bad;
+	u8 needs_erase;		/* last erase was interrupted */
+	u16 last_prog;		/* highest programmed page, SM_NONE if none */
+	u32 erase_count;
+	u32 pad[2];
+};
+
+/* ---- module parameters ------------------------------------------------ */
+
+static char *disk = "/dev/vda";
+module_param(disk, charp, 0444);
+MODULE_PARM_DESC(disk, "Backing block device (or file) for persistence");
+
+static char *name = "simmlc";
+module_param(name, charp, 0444);
+MODULE_PARM_DESC(name, "MTD name to register");
+
+static unsigned int blocks = 128;
+module_param(blocks, uint, 0444);
+MODULE_PARM_DESC(blocks, "Number of erase blocks (128 = 256 MiB)");
+
+static unsigned int ppb = 256;
+module_param(ppb, uint, 0444);
+MODULE_PARM_DESC(ppb, "Pages per block (power of 2, >= 8)");
+
+static unsigned int writesize = 8192;
+module_param(writesize, uint, 0444);
+MODULE_PARM_DESC(writesize, "Page size in bytes (power of 2)");
+
+static unsigned int oobsize = 128;
+module_param(oobsize, uint, 0444);
+MODULE_PARM_DESC(oobsize, "OOB bytes per page");
+
+static unsigned int oobfree = 32;
+module_param(oobfree, uint, 0444);
+MODULE_PARM_DESC(oobfree, "Free (AUTO layout) OOB bytes per page, at offset 2");
+
+static bool reformat;
+module_param(reformat, bool, 0444);
+MODULE_PARM_DESC(reformat, "Discard existing backing store content");
+
+static bool slc_mode;
+module_param(slc_mode, bool, 0444);
+MODULE_PARM_DESC(slc_mode, "Expose '<name>-slc' as SLC NAND using only lower pages (rig baseline)");
+
+static bool slc_part;
+module_param(slc_part, bool, 0444);
+MODULE_PARM_DESC(slc_part, "Expose only a '<name>-slc' partition with MTD_SLC_ON_MLC_EMULATION (rig plumbing test)");
+
+static unsigned int seed;
+module_param(seed, uint, 0444);
+MODULE_PARM_DESC(seed, "PRNG seed for cut_random and erase damage (0 = random)");
+
+static unsigned int erase_damage_pct = 50;
+module_param(erase_damage_pct, uint, 0644);
+MODULE_PARM_DESC(erase_damage_pct, "Percentage of pages damaged by an interrupted erase");
+
+static bool trace;
+module_param(trace, bool, 0644);
+MODULE_PARM_DESC(trace, "Log every program/erase");
+
+static unsigned int cut_kind = 7;
+module_param(cut_kind, uint, 0644);
+MODULE_PARM_DESC(cut_kind, "Ops that count towards an armed cut: 1 lower-page program, 2 upper-page program, 4 erase (default 7 = all)");
+
+static int fresh;
+module_param(fresh, int, 0444);
+MODULE_PARM_DESC(fresh, "1 if the backing store was (re)formatted by this load (read-only)");
+
+static unsigned int cut_after;
+static unsigned int cut_random;
+
+/* ---- device state ------------------------------------------------------- */
+
+static DEFINE_MUTEX(sm_lock);
+
+static struct {
+	struct mtd_info mtd;
+	struct mtd_partition part;
+	char partname[64];
+	struct file *f;
+	struct sm_hdr hdr;
+	struct sm_blk *blk;
+	u8 *state;
+	u8 *oobbuf;
+	u64 nr_pages;		/* physical pages */
+	u64 nr_lpages;		/* pages exported to MTD users */
+	u32 lppb;		/* exported pages per block */
+	loff_t off_blk, off_state, off_oob, off_data, need_size;
+	struct dentry *dbg_root, *dbg_dir;
+	bool ready;
+	u32 prng;
+	u32 cut_left;		/* ops until cut, 0 = disarmed */
+	u32 cut_armed;		/* N of the current arming */
+	u64 ops, programs, erases, page_reads, ebadmsg_pages, violations;
+} sm;
+
+static u32 sm_rand(void)
+{
+	u32 x = sm.prng;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	sm.prng = x;
+	return x;
+}
+
+/* ---- pairing ------------------------------------------------------------ */
+
+static bool sm_is_upper(u32 pg)
+{
+	return pg == ppb - 1 || (pg >= 2 && !(pg & 1));
+}
+
+static u32 sm_partner(u32 pg)
+{
+	if (pg == 2)
+		return 0;
+	if (pg == ppb - 1)
+		return ppb - 3;
+	return pg - 3;
+}
+
+/* exported page index -> physical page index */
+static u64 sm_phys(u64 lpage)
+{
+	u32 lp, b;
+
+	if (!slc_mode)
+		return lpage;
+	b = div_u64_rem(lpage, sm.lppb, &lp);
+	return (u64)b * ppb + (lp ? 2 * lp - 1 : 0);
+}
+
+static int sm_pair_get_info(struct mtd_info *mtd, int wunit,
+			    struct mtd_pairing_info *info)
+{
+	if (wunit < 0 || wunit >= ppb)
+		return -EINVAL;
+	if (wunit == 0) {
+		info->group = 0;
+		info->pair = 0;
+	} else if (wunit == ppb - 1) {
+		info->group = 1;
+		info->pair = (ppb - 2) / 2;
+	} else if (wunit & 1) {
+		info->group = 0;
+		info->pair = (wunit + 1) / 2;
+	} else {
+		info->group = 1;
+		info->pair = (wunit - 2) / 2;
+	}
+	return 0;
+}
+
+static int sm_pair_get_wunit(struct mtd_info *mtd,
+			     const struct mtd_pairing_info *info)
+{
+	int npairs = ppb / 2;
+
+	if (info->pair < 0 || info->pair >= npairs ||
+	    info->group < 0 || info->group > 1)
+		return -EINVAL;
+	if (info->group == 0)
+		return info->pair ? 2 * info->pair - 1 : 0;
+	if (info->pair == npairs - 1)
+		return ppb - 1;
+	return 2 * info->pair + 2;
+}
+
+static const struct mtd_pairing_scheme sm_pairing = {
+	.ngroups = 2,
+	.get_info = sm_pair_get_info,
+	.get_wunit = sm_pair_get_wunit,
+};
+
+static int sm_pairing_selftest(void)
+{
+	struct mtd_pairing_info info, lo;
+	u32 pg, nlower = 0;
+
+	for (pg = 0; pg < ppb; pg++) {
+		if (sm_pair_get_info(NULL, pg, &info) ||
+		    sm_pair_get_wunit(NULL, &info) != pg ||
+		    (info.group == 1) != sm_is_upper(pg))
+			goto bad;
+		if (info.group == 0) {
+			nlower++;
+			continue;
+		}
+		lo.pair = info.pair;
+		lo.group = 0;
+		if (sm_pair_get_wunit(NULL, &lo) != sm_partner(pg) ||
+		    sm_partner(pg) >= pg || sm_is_upper(sm_partner(pg)))
+			goto bad;
+	}
+	if (nlower != ppb / 2)
+		goto bad;
+	return 0;
+bad:
+	pr_err("pairing self-test failed at page %u\n", pg);
+	return -EINVAL;
+}
+
+/* ---- OOB layout --------------------------------------------------------- */
+
+static int sm_ooblayout_ecc(struct mtd_info *mtd, int section,
+			    struct mtd_oob_region *r)
+{
+	if (section)
+		return -ERANGE;
+	r->offset = 2 + oobfree;
+	r->length = oobsize - 2 - oobfree;
+	return 0;
+}
+
+static int sm_ooblayout_free(struct mtd_info *mtd, int section,
+			     struct mtd_oob_region *r)
+{
+	if (section)
+		return -ERANGE;
+	r->offset = 2;
+	r->length = oobfree;
+	return 0;
+}
+
+static const struct mtd_ooblayout_ops sm_ooblayout = {
+	.ecc = sm_ooblayout_ecc,
+	.free = sm_ooblayout_free,
+};
+
+/* ---- backing store I/O -------------------------------------------------- */
+
+static int sm_pwrite(const void *buf, size_t len, loff_t pos)
+{
+	unsigned int flags = memalloc_noio_save();
+	loff_t p = pos;
+	ssize_t r = kernel_write(sm.f, buf, len, &p);
+
+	memalloc_noio_restore(flags);
+	if (r != len) {
+		pr_err("backing write failed: pos %lld len %zu ret %zd\n",
+		       pos, len, r);
+		return r < 0 ? r : -EIO;
+	}
+	return 0;
+}
+
+static int sm_pread(void *buf, size_t len, loff_t pos)
+{
+	unsigned int flags = memalloc_noio_save();
+	loff_t p = pos;
+	ssize_t r = kernel_read(sm.f, buf, len, &p);
+
+	memalloc_noio_restore(flags);
+	if (r != len) {
+		pr_err("backing read failed: pos %lld len %zu ret %zd\n",
+		       pos, len, r);
+		return r < 0 ? r : -EIO;
+	}
+	return 0;
+}
+
+static int sm_sync(void)
+{
+	unsigned int flags = memalloc_noio_save();
+	int r = vfs_fsync(sm.f, 0);
+
+	memalloc_noio_restore(flags);
+	if (r)
+		pr_err("backing fsync failed: %d\n", r);
+	return r;
+}
+
+static int sm_put_hdr(void)
+{
+	return sm_pwrite(&sm.hdr, sizeof(sm.hdr), 0);
+}
+
+static int sm_put_blk(u32 b)
+{
+	return sm_pwrite(&sm.blk[b], sizeof(struct sm_blk),
+			 sm.off_blk + (loff_t)b * sizeof(struct sm_blk));
+}
+
+static int sm_put_states(u64 first, u32 n)
+{
+	return sm_pwrite(&sm.state[first], n, sm.off_state + first);
+}
+
+static loff_t sm_data_pos(u64 page)
+{
+	return sm.off_data + (loff_t)page * writesize;
+}
+
+static loff_t sm_oob_pos(u64 page)
+{
+	return sm.off_oob + (loff_t)page * oobsize;
+}
+
+/* ---- rules, cut, damage ------------------------------------------------- */
+
+static __printf(1, 2) void sm_violation(const char *fmt, ...)
+{
+	struct va_format vaf;
+	va_list args;
+
+	va_start(args, fmt);
+	vaf.fmt = fmt;
+	vaf.va = &args;
+	pr_err("SIMMLC RULE VIOLATION: %pV\n", &vaf);
+	va_end(args);
+	sm.violations++;
+	sm.hdr.violations++;
+	if (sm.violations <= 5)
+		dump_stack();
+}
+
+static void sm_arm(u32 n, const char *how)
+{
+	sm.cut_left = n;
+	sm.cut_armed = n;
+	if (n)
+		pr_info("power cut armed (%s): at op %u from now (op #%llu since load)\n",
+			how, n, sm.ops + n);
+	else
+		pr_info("power cut disarmed\n");
+}
+
+#define SM_OP_LOWER	1
+#define SM_OP_UPPER	2
+#define SM_OP_ERASE	4
+
+/* Called once per program/erase op, with sm_lock held. */
+static bool sm_cut_due(unsigned int kind)
+{
+	sm.ops++;
+	sm.hdr.total_ops++;
+	if (!sm.cut_left || !(cut_kind & kind))
+		return false;
+	return --sm.cut_left == 0;
+}
+
+static void __noreturn sm_power_cut(void)
+{
+	sm.hdr.cuts++;
+	sm_put_hdr();
+	sm_sync();
+	pr_emerg("SIMMLC POWER CUT: emergency_restart after op #%llu (armed %u), cuts so far %u\n",
+		 sm.ops, sm.cut_armed, sm.hdr.cuts);
+	emergency_restart();
+	/* Not reached on QEMU virt (PSCI SYSTEM_RESET; -no-reboot exits). */
+	panic("simmlc: emergency_restart() returned");
+}
+
+static void __noreturn sm_cut_program(u32 b, u32 pg)
+{
+	u64 page = (u64)b * ppb + pg;
+	struct sm_blk *bk = &sm.blk[b];
+
+	sm.state[page] = PS_DAMAGED;
+	sm_put_states(page, 1);
+	if (sm_is_upper(pg)) {
+		u64 lp = (u64)b * ppb + sm_partner(pg);
+
+		sm.state[lp] = PS_DAMAGED;
+		sm_put_states(lp, 1);
+		pr_emerg("SIMMLC CUT DAMAGE: upper page program block %u page %u -> damaged pages %u (target) and %u (partner lower)\n",
+			 b, pg, pg, sm_partner(pg));
+	} else {
+		pr_emerg("SIMMLC CUT DAMAGE: lower page program block %u page %u -> damaged page %u\n",
+			 b, pg, pg);
+	}
+	if (bk->last_prog == SM_NONE || pg > bk->last_prog)
+		bk->last_prog = pg;
+	sm_put_blk(b);
+	sm_power_cut();
+}
+
+static void __noreturn sm_cut_erase(u32 b)
+{
+	u64 first = (u64)b * ppb;
+	struct sm_blk *bk = &sm.blk[b];
+	u32 pg, ndmg = 0;
+
+	for (pg = 0; pg < ppb; pg++) {
+		bool dmg = (sm_rand() % 100) < erase_damage_pct;
+
+		sm.state[first + pg] = dmg ? PS_DAMAGED : PS_ERASED;
+		ndmg += dmg;
+	}
+	bk->needs_erase = 1;
+	bk->last_prog = SM_NONE;
+	sm_put_states(first, ppb);
+	sm_put_blk(b);
+	pr_emerg("SIMMLC CUT DAMAGE: erase of block %u interrupted -> %u damaged, %u erased pages\n",
+		 b, ndmg, ppb - ndmg);
+	sm_power_cut();
+}
+
+/* ---- MTD ops ------------------------------------------------------------ */
+
+static void sm_fill_garbage(u8 *buf, size_t len, u64 page)
+{
+	u32 x = (u32)page * 2654435761u + 0x9e3779b9u;
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		x ^= x << 13;
+		x ^= x >> 17;
+		x ^= x << 5;
+		buf[i] = x;
+	}
+}
+
+static int sm_read_oob(struct mtd_info *mtd, loff_t from,
+		       struct mtd_oob_ops *ops)
+{
+	size_t len = ops->datbuf ? ops->len : 0;
+	size_t ooblen = ops->oobbuf ? ops->ooblen : 0;
+	u32 oobunit = ops->mode == MTD_OPS_AUTO_OOB ? oobfree : oobsize;
+	u32 oobbase = ops->mode == MTD_OPS_AUTO_OOB ? 2 : 0;
+	u32 ooboffs = ops->ooboffs;
+	u64 page = (u64)from >> ilog2(writesize);
+	u32 col = from & (writesize - 1);
+	bool failed = false;
+	int ret = 0;
+
+	ops->retlen = 0;
+	ops->oobretlen = 0;
+
+	mutex_lock(&sm_lock);
+	while (ops->retlen < len || ops->oobretlen < ooblen) {
+		size_t dl = min_t(size_t, len - ops->retlen, writesize - col);
+		size_t ol = min_t(size_t, ooblen - ops->oobretlen,
+				  oobunit - ooboffs);
+		u64 pp;
+		u8 st;
+
+		if (page >= sm.nr_lpages || ooboffs >= oobunit) {
+			ret = -EINVAL;
+			break;
+		}
+		pp = sm_phys(page);
+		st = sm.state[pp];
+		sm.page_reads++;
+
+		if (dl) {
+			u8 *dst = ops->datbuf + ops->retlen;
+
+			if (st == PS_ERASED)
+				memset(dst, 0xff, dl);
+			else if (st == PS_PROGRAMMED)
+				ret = sm_pread(dst, dl, sm_data_pos(pp) + col);
+			else
+				sm_fill_garbage(dst, dl, pp);
+		}
+		if (!ret && ol) {
+			if (st == PS_ERASED)
+				memset(sm.oobbuf, 0xff, oobsize);
+			else if (st == PS_PROGRAMMED)
+				ret = sm_pread(sm.oobbuf, oobsize, sm_oob_pos(pp));
+			else
+				sm_fill_garbage(sm.oobbuf, oobsize, ~pp);
+			memcpy(ops->oobbuf + ops->oobretlen,
+			       sm.oobbuf + oobbase + ooboffs, ol);
+		}
+		if (ret)
+			break;
+		if (st == PS_DAMAGED && ops->mode != MTD_OPS_RAW) {
+			failed = true;
+			mtd->ecc_stats.failed++;
+			sm.ebadmsg_pages++;
+			if (ops->stats)
+				ops->stats->uncorrectable_errors++;
+		}
+		ops->retlen += dl;
+		ops->oobretlen += ol;
+		col = 0;
+		ooboffs = 0;
+		page++;
+	}
+	mutex_unlock(&sm_lock);
+
+	if (ret)
+		return ret;
+	return failed ? -EBADMSG : 0;
+}
+
+/* Program one page. @data may be NULL (OOB-only program), @oob is the full
+ * raw oobsize area. Called with sm_lock held. */
+static int sm_program(u64 page, const u8 *data, const u8 *oob)
+{
+	u32 pg, b = div_u64_rem(page, ppb, &pg);
+	struct sm_blk *bk = &sm.blk[b];
+	int ret;
+
+	if (bk->bad)
+		sm_violation("program into bad block %u (page %u)", b, pg);
+	if (bk->needs_erase)
+		sm_violation("program into block %u page %u after an interrupted erase without re-erase",
+			     b, pg);
+	if (bk->last_prog != SM_NONE && pg <= bk->last_prog)
+		sm_violation("non-ascending program in block %u: page %u after page %u",
+			     b, pg, bk->last_prog);
+	else if (sm.state[page] != PS_ERASED)
+		sm_violation("program of non-erased page %u in block %u (state %#x)",
+			     pg, b, sm.state[page]);
+
+	sm.programs++;
+	if (trace)
+		pr_info("program block %u page %u (%s)%s\n", b, pg,
+			sm_is_upper(pg) ? "upper" : "lower", data ? "" : " oob-only");
+	if (sm_cut_due(sm_is_upper(pg) ? SM_OP_UPPER : SM_OP_LOWER))
+		sm_cut_program(b, pg);
+
+	if (data) {
+		ret = sm_pwrite(data, writesize, sm_data_pos(page));
+		if (ret)
+			return ret;
+	}
+	ret = sm_pwrite(oob, oobsize, sm_oob_pos(page));
+	if (ret)
+		return ret;
+	/* An OOB-only program leaves the data area 0xff; remember that by
+	 * writing it, so later reads see the right content. */
+	if (!data) {
+		u8 *ff = kmalloc(writesize, GFP_NOIO);
+
+		if (!ff)
+			return -ENOMEM;
+		memset(ff, 0xff, writesize);
+		ret = sm_pwrite(ff, writesize, sm_data_pos(page));
+		kfree(ff);
+		if (ret)
+			return ret;
+	}
+	sm.state[page] = PS_PROGRAMMED;
+	if (bk->last_prog == SM_NONE || pg > bk->last_prog)
+		bk->last_prog = pg;
+	ret = sm_put_states(page, 1);
+	if (!ret)
+		ret = sm_put_blk(b);
+	if (!ret)
+		ret = sm_sync();
+	return ret;
+}
+
+static int sm_write_oob(struct mtd_info *mtd, loff_t to,
+			struct mtd_oob_ops *ops)
+{
+	size_t len = ops->datbuf ? ops->len : 0;
+	size_t ooblen = ops->oobbuf ? ops->ooblen : 0;
+	u32 oobunit = ops->mode == MTD_OPS_AUTO_OOB ? oobfree : oobsize;
+	u32 oobbase = ops->mode == MTD_OPS_AUTO_OOB ? 2 : 0;
+	u32 ooboffs = ops->ooboffs;
+	u64 page = (u64)to >> ilog2(writesize);
+	int ret = 0;
+
+	ops->retlen = 0;
+	ops->oobretlen = 0;
+
+	if ((to & (writesize - 1)) || (len & (writesize - 1))) {
+		pr_warn("unaligned write: to %lld len %zu\n", to, len);
+		return -EINVAL;
+	}
+
+	mutex_lock(&sm_lock);
+	while (ops->retlen < len || ops->oobretlen < ooblen) {
+		size_t dl = min_t(size_t, len - ops->retlen, writesize);
+		size_t ol = min_t(size_t, ooblen - ops->oobretlen,
+				  oobunit - ooboffs);
+
+		if (page >= sm.nr_lpages || ooboffs >= oobunit) {
+			ret = -EINVAL;
+			break;
+		}
+		memset(sm.oobbuf, 0xff, oobsize);
+		if (ol)
+			memcpy(sm.oobbuf + oobbase + ooboffs,
+			       ops->oobbuf + ops->oobretlen, ol);
+		ret = sm_program(sm_phys(page), dl ? ops->datbuf + ops->retlen : NULL,
+				 sm.oobbuf);
+		if (ret)
+			break;
+		ops->retlen += dl;
+		ops->oobretlen += ol;
+		ooboffs = 0;
+		page++;
+	}
+	mutex_unlock(&sm_lock);
+	return ret;
+}
+
+static int sm_erase(struct mtd_info *mtd, struct erase_info *instr)
+{
+	u64 addr = instr->addr, end = instr->addr + instr->len;
+	u32 ebsize = mtd->erasesize;
+	int ret = 0;
+
+	if ((addr & (ebsize - 1)) || (end & (ebsize - 1)) || end > mtd->size)
+		return -EINVAL;
+
+	mutex_lock(&sm_lock);
+	for (; addr < end; addr += ebsize) {
+		u32 b = div_u64(addr, ebsize);
+		struct sm_blk *bk = &sm.blk[b];
+
+		if (bk->bad) {
+			instr->fail_addr = addr;
+			ret = -EIO;
+			break;
+		}
+		sm.erases++;
+		if (trace)
+			pr_info("erase block %u\n", b);
+		if (sm_cut_due(SM_OP_ERASE))
+			sm_cut_erase(b);
+
+		memset(&sm.state[(u64)b * ppb], PS_ERASED, ppb);
+		bk->last_prog = SM_NONE;
+		bk->needs_erase = 0;
+		bk->erase_count++;
+		ret = sm_put_states((u64)b * ppb, ppb);
+		if (!ret)
+			ret = sm_put_blk(b);
+		if (!ret)
+			ret = sm_sync();
+		if (ret) {
+			instr->fail_addr = addr;
+			break;
+		}
+	}
+	mutex_unlock(&sm_lock);
+	return ret;
+}
+
+static int sm_block_isbad(struct mtd_info *mtd, loff_t ofs)
+{
+	u32 b = div_u64(ofs, mtd->erasesize);
+	int bad;
+
+	if (b >= blocks)
+		return -EINVAL;
+	mutex_lock(&sm_lock);
+	bad = sm.blk[b].bad;
+	mutex_unlock(&sm_lock);
+	return bad ? 1 : 0;
+}
+
+static int sm_block_markbad(struct mtd_info *mtd, loff_t ofs)
+{
+	u32 b = div_u64(ofs, mtd->erasesize);
+	int ret;
+
+	if (b >= blocks)
+		return -EINVAL;
+	mutex_lock(&sm_lock);
+	pr_warn("block %u marked bad by upper layer\n", b);
+	sm.blk[b].bad = 1;
+	ret = sm_put_blk(b);
+	if (!ret)
+		ret = sm_sync();
+	mutex_unlock(&sm_lock);
+	return ret;
+}
+
+/* ---- runtime-writable cut params ---------------------------------------- */
+
+static int sm_set_cut_after(const char *val, const struct kernel_param *kp)
+{
+	unsigned int n;
+	int ret = kstrtouint(val, 0, &n);
+
+	if (ret)
+		return ret;
+	mutex_lock(&sm_lock);
+	cut_after = n;
+	if (sm.ready)
+		sm_arm(n, "cut_after");
+	mutex_unlock(&sm_lock);
+	return 0;
+}
+
+static int sm_set_cut_random(const char *val, const struct kernel_param *kp)
+{
+	unsigned int n;
+	int ret = kstrtouint(val, 0, &n);
+
+	if (ret)
+		return ret;
+	mutex_lock(&sm_lock);
+	cut_random = n;
+	if (sm.ready)
+		sm_arm(n ? 1 + sm_rand() % n : 0, "cut_random");
+	mutex_unlock(&sm_lock);
+	return 0;
+}
+
+static const struct kernel_param_ops sm_cut_after_ops = {
+	.set = sm_set_cut_after,
+	.get = param_get_uint,
+};
+
+static const struct kernel_param_ops sm_cut_random_ops = {
+	.set = sm_set_cut_random,
+	.get = param_get_uint,
+};
+
+module_param_cb(cut_after, &sm_cut_after_ops, &cut_after, 0644);
+MODULE_PARM_DESC(cut_after, "Arm a power cut at the N-th program/erase op from now (0 = off)");
+module_param_cb(cut_random, &sm_cut_random_ops, &cut_random, 0644);
+MODULE_PARM_DESC(cut_random, "Arm a power cut at a seeded-random op in [1, N] from now (0 = off)");
+
+/* ---- debugfs ------------------------------------------------------------ */
+
+static int sm_stats_show(struct seq_file *s, void *unused)
+{
+	u64 i, damaged = 0, programmed = 0;
+	u32 b, bad = 0, needs_erase = 0, max_ec = 0;
+
+	mutex_lock(&sm_lock);
+	for (i = 0; i < sm.nr_pages; i++) {
+		damaged += sm.state[i] == PS_DAMAGED;
+		programmed += sm.state[i] == PS_PROGRAMMED;
+	}
+	for (b = 0; b < blocks; b++) {
+		bad += sm.blk[b].bad;
+		needs_erase += sm.blk[b].needs_erase;
+		max_ec = max(max_ec, sm.blk[b].erase_count);
+	}
+	seq_printf(s, "name %s\nblocks %u\npages_per_block %u\nwritesize %u\noobsize %u\noobfree %u\n",
+		   sm.mtd.name, blocks, ppb, writesize, oobsize, oobfree);
+	seq_printf(s, "fresh %d\nloads %u\ncuts_total %u\nviolations_total %u\ntotal_ops %llu\n",
+		   fresh, sm.hdr.loads, sm.hdr.cuts, sm.hdr.violations,
+		   sm.hdr.total_ops);
+	seq_printf(s, "ops %llu\nprograms %llu\nerases %llu\npage_reads %llu\nebadmsg_pages %llu\nviolations %llu\n",
+		   sm.ops, sm.programs, sm.erases, sm.page_reads,
+		   sm.ebadmsg_pages, sm.violations);
+	seq_printf(s, "cut_armed %u\ncut_left %u\ncut_kind %u\n", sm.cut_armed, sm.cut_left, cut_kind);
+	seq_printf(s, "pages_programmed %llu\npages_damaged %llu\nblocks_bad %u\nblocks_needs_erase %u\nmax_erase_count %u\n",
+		   programmed, damaged, bad, needs_erase, max_ec);
+	mutex_unlock(&sm_lock);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(sm_stats);
+
+/* ---- init / exit -------------------------------------------------------- */
+
+static int sm_check_params(void)
+{
+	if (!is_power_of_2(ppb) || ppb < 8 || ppb > 1024 ||
+	    !is_power_of_2(writesize) || writesize < 512 || writesize > 65536 ||
+	    oobfree < 1 || oobsize < oobfree + 3 || oobsize > 4096 ||
+	    blocks < 4 || blocks > 65536 || erase_damage_pct > 100) {
+		pr_err("invalid geometry parameters\n");
+		return -EINVAL;
+	}
+	if (slc_mode && slc_part) {
+		pr_err("slc_mode and slc_part are mutually exclusive\n");
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int sm_load_or_format(void)
+{
+	loff_t size = i_size_read(sm.f->f_mapping->host);
+	u64 i;
+	int ret;
+
+	sm.nr_pages = (u64)blocks * ppb;
+	sm.lppb = slc_mode ? ppb / 2 : ppb;
+	sm.nr_lpages = (u64)blocks * sm.lppb;
+	sm.off_blk = 4096;
+	sm.off_state = round_up(sm.off_blk + (loff_t)blocks * sizeof(struct sm_blk), 4096);
+	sm.off_oob = round_up(sm.off_state + (loff_t)sm.nr_pages, 4096);
+	sm.off_data = round_up(sm.off_oob + (loff_t)sm.nr_pages * oobsize, SZ_1M);
+	sm.need_size = sm.off_data + (loff_t)sm.nr_pages * writesize;
+	if (size < sm.need_size) {
+		pr_err("backing %s too small: %lld bytes, need %lld\n",
+		       disk, size, sm.need_size);
+		return -ENOSPC;
+	}
+
+	ret = sm_pread(&sm.hdr, sizeof(sm.hdr), 0);
+	if (ret)
+		return ret;
+
+	if (!reformat && !memcmp(sm.hdr.magic, SM_MAGIC, 8)) {
+		if (sm.hdr.version != SM_VERSION || sm.hdr.blocks != blocks ||
+		    sm.hdr.ppb != ppb || sm.hdr.writesize != writesize ||
+		    sm.hdr.oobsize != oobsize || sm.hdr.oobfree != oobfree ||
+		    sm.hdr.slc_mode != slc_mode) {
+			pr_err("backing store geometry/version/mode mismatch (v%u %ux%ux%u+%u/%u slc_mode=%u); use reformat=1\n",
+			       sm.hdr.version, sm.hdr.blocks, sm.hdr.ppb,
+			       sm.hdr.writesize, sm.hdr.oobsize, sm.hdr.oobfree,
+			       sm.hdr.slc_mode);
+			return -EINVAL;
+		}
+		ret = sm_pread(sm.blk, blocks * sizeof(struct sm_blk), sm.off_blk);
+		if (!ret)
+			ret = sm_pread(sm.state, sm.nr_pages, sm.off_state);
+		if (ret)
+			return ret;
+		for (i = 0; i < sm.nr_pages; i++) {
+			u8 st = sm.state[i];
+
+			if (st != PS_ERASED && st != PS_PROGRAMMED && st != PS_DAMAGED) {
+				pr_err("corrupt page state %#x at page %llu\n", st, i);
+				return -EUCLEAN;
+			}
+		}
+		fresh = 0;
+	} else {
+		memset(&sm.hdr, 0, sizeof(sm.hdr));
+		memcpy(sm.hdr.magic, SM_MAGIC, 8);
+		sm.hdr.version = SM_VERSION;
+		sm.hdr.blocks = blocks;
+		sm.hdr.ppb = ppb;
+		sm.hdr.writesize = writesize;
+		sm.hdr.oobsize = oobsize;
+		sm.hdr.oobfree = oobfree;
+		sm.hdr.slc_mode = slc_mode;
+		memset(sm.state, PS_ERASED, sm.nr_pages);
+		for (i = 0; i < blocks; i++) {
+			memset(&sm.blk[i], 0, sizeof(struct sm_blk));
+			sm.blk[i].last_prog = SM_NONE;
+		}
+		ret = sm_pwrite(sm.blk, blocks * sizeof(struct sm_blk), sm.off_blk);
+		if (!ret)
+			ret = sm_pwrite(sm.state, sm.nr_pages, sm.off_state);
+		if (ret)
+			return ret;
+		fresh = 1;
+		pr_info("formatted new backing store on %s (%lld bytes used)\n",
+			disk, sm.need_size);
+	}
+	sm.hdr.loads++;
+	ret = sm_put_hdr();
+	if (!ret)
+		ret = sm_sync();
+	return ret;
+}
+
+static void sm_free(void)
+{
+	vfree(sm.state);
+	vfree(sm.blk);
+	kfree(sm.oobbuf);
+	if (!IS_ERR_OR_NULL(sm.f))
+		filp_close(sm.f, NULL);
+}
+
+static int __init simmlc_init(void)
+{
+	static const char * const no_parsers[] = { NULL };
+	struct mtd_info *mtd = &sm.mtd;
+	int ret;
+
+	ret = sm_check_params();
+	if (ret)
+		return ret;
+	ret = sm_pairing_selftest();
+	if (ret)
+		return ret;
+
+	sm.prng = seed ? seed : get_random_u32();
+	if (!sm.prng)
+		sm.prng = 0x2545f491;
+
+	sm.f = filp_open(disk, O_RDWR | O_LARGEFILE, 0);
+	if (IS_ERR(sm.f)) {
+		ret = PTR_ERR(sm.f);
+		pr_err("cannot open backing store %s: %d\n", disk, ret);
+		sm.f = NULL;
+		return ret;
+	}
+	sm.state = vmalloc((size_t)blocks * ppb);
+	sm.blk = vzalloc(blocks * sizeof(struct sm_blk));
+	sm.oobbuf = kmalloc(oobsize, GFP_KERNEL);
+	if (!sm.state || !sm.blk || !sm.oobbuf) {
+		ret = -ENOMEM;
+		goto err;
+	}
+
+	mutex_lock(&sm_lock);
+	ret = sm_load_or_format();
+	mutex_unlock(&sm_lock);
+	if (ret)
+		goto err;
+
+	if (slc_mode || slc_part)
+		snprintf(sm.partname, sizeof(sm.partname), "%s-slc", name);
+	mtd->name = slc_mode ? sm.partname : name;
+	mtd->type = slc_mode ? MTD_NANDFLASH : MTD_MLCNANDFLASH;
+	mtd->flags = MTD_CAP_NANDFLASH;
+	mtd->size = (u64)blocks * sm.lppb * writesize;
+	mtd->erasesize = sm.lppb * writesize;
+	mtd->writesize = writesize;
+	mtd->writebufsize = writesize;
+	mtd->oobsize = oobsize;
+	mtd->oobavail = oobfree;
+	mtd->subpage_sft = 0;
+	mtd->ecc_strength = 40;
+	mtd->ecc_step_size = 1024;
+	mtd->bitflip_threshold = 30;
+	mtd->owner = THIS_MODULE;
+	mtd->_erase = sm_erase;
+	mtd->_read_oob = sm_read_oob;
+	mtd->_write_oob = sm_write_oob;
+	mtd->_block_isbad = sm_block_isbad;
+	mtd->_block_markbad = sm_block_markbad;
+	mtd_set_ooblayout(mtd, &sm_ooblayout);
+	if (!slc_mode)
+		mtd_set_pairing_scheme(mtd, &sm_pairing);
+
+	if (slc_part) {
+		sm.part.name = sm.partname;
+		sm.part.offset = 0;
+		sm.part.size = MTDPART_SIZ_FULL;
+		sm.part.add_flags = MTD_SLC_ON_MLC_EMULATION;
+		ret = mtd_device_parse_register(mtd, no_parsers, NULL, &sm.part, 1);
+	} else {
+		ret = mtd_device_parse_register(mtd, no_parsers, NULL, NULL, 0);
+	}
+	if (ret) {
+		pr_err("mtd registration failed: %d\n", ret);
+		goto err;
+	}
+
+	sm.dbg_root = debugfs_create_dir("simmlc", NULL);
+	sm.dbg_dir = debugfs_create_dir(name, sm.dbg_root);
+	debugfs_create_file("stats", 0444, sm.dbg_dir, NULL, &sm_stats_fops);
+
+	mutex_lock(&sm_lock);
+	sm.ready = true;
+	if (cut_after)
+		sm_arm(cut_after, "cut_after at load");
+	else if (cut_random)
+		sm_arm(1 + sm_rand() % cut_random, "cut_random at load");
+	mutex_unlock(&sm_lock);
+
+	pr_info("MTD '%s'%s: MLC %u blocks x %u pages x %u+%u bytes (%llu MiB exported), oobfree %u, backing %s, fresh %d, load #%u, cuts so far %u, seed %u\n",
+		name, slc_part ? " (exported as mtdcore SLC-emulation partition '-slc')" :
+		slc_mode ? " (exported as SLC NAND '-slc', lower pages only)" : "",
+		blocks, ppb, writesize, oobsize, mtd->size >> 20, oobfree,
+		disk, fresh, sm.hdr.loads, sm.hdr.cuts, seed);
+	return 0;
+
+err:
+	sm_free();
+	return ret;
+}
+
+static void __exit simmlc_exit(void)
+{
+	mtd_device_unregister(&sm.mtd);
+	debugfs_remove_recursive(sm.dbg_root);
+	mutex_lock(&sm_lock);
+	sm.ready = false;
+	sm_put_hdr();
+	sm_sync();
+	mutex_unlock(&sm_lock);
+	sm_free();
+}
+
+module_init(simmlc_init);
+module_exit(simmlc_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("TEST ONLY: persistent MLC NAND simulator with power-cut injection");
+MODULE_AUTHOR("ctnand test rig");

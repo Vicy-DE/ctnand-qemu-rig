@@ -1,0 +1,21 @@
+boot	status	verify	commits	cut_op	cut_damage	secs	note
+1	CUT	0	9	713	lower page program block 43 page 13 -> damaged page 13	7	
+2	CUT	9	31	671	lower page program block 52 page 111 -> damaged page 111	11	
+3	CUT	40	48	1042	lower page program block 63 page 63 -> damaged page 63	21	
+4	CUT	88	73	1505	lower page program block 78 page 189 -> damaged page 189	19	
+5	CUT	161	6	480	lower page program block 83 page 155 -> damaged page 155	9	
+6	CUT	167	24	642	lower page program block 38 page 53 -> damaged page 53	10	
+7	CUT	191	47	1183	lower page program block 104 page 137 -> damaged page 137	11	
+8	CUT	238	13	432	lower page program block 22 page 63 -> damaged page 63	9	
+9	CUT	251	81	1487	lower page program block 110 page 19 -> damaged page 19	16	
+10	CUT	332	59	1224	lower page program block 45 page 29 -> damaged page 29	16	
+11	CUT	391	40	886	lower page program block 54 page 149 -> damaged page 149	11	
+12	CUT	431	15	359	lower page program block 62 page 3 -> damaged page 3	9	
+13	CUT	446	77	1484	lower page program block 79 page 195 -> damaged page 195	14	
+14	CUT	523	60	1474	lower page program block 91 page 171 -> damaged page 171	17	
+15	CUT	583	39	973	lower page program block 38 page 197 -> damaged page 197	12	
+16	CUT	622	45	1179	lower page program block 54 page 231 -> damaged page 231	13	
+17	CUT	667	26	622	lower page program block 64 page 9 -> damaged page 9	11	
+18	CUT	693	15	316	lower page program block 71 page 223 -> damaged page 223	8	
+19	CUT	708	78	1572	lower page program block 112 page 143 -> damaged page 143	15	
+20	CUT	786	44	1011	lower page program block 45 page 53 -> damaged page 53	12	

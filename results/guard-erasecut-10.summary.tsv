@@ -1,0 +1,11 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	secs	note
+1	CUT	0	26	1750	erase of block 4 interrupted -> 131 damaged, 125 erased pages	0/0	12	
+2	CUT	26	139	4566	erase of block 0 interrupted -> 135 damaged, 121 erased pages	1/0	27	
+3	CUT	165	46	1772	erase of block 69 interrupted -> 145 damaged, 111 erased pages	1/0	15	
+4	CUT	211	149	4566	erase of block 1 interrupted -> 139 damaged, 117 erased pages	1/0	25	
+5	CUT	360	61	2291	erase of block 7 interrupted -> 129 damaged, 127 erased pages	1/0	15	
+6	CUT	421	21	1524	erase of block 11 interrupted -> 125 damaged, 131 erased pages	1/0	10	
+7	CUT	442	54	1789	erase of block 39 interrupted -> 128 damaged, 128 erased pages	1/0	14	
+8	CUT	496	58	1713	erase of block 84 interrupted -> 133 damaged, 123 erased pages	1/0	15	
+9	CUT	554	92	2671	erase of block 12 interrupted -> 116 damaged, 140 erased pages	1/0	18	
+10	CUT	646	111	3571	erase of block 104 interrupted -> 124 damaged, 132 erased pages	1/0	21	

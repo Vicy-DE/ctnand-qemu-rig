@@ -1,0 +1,33 @@
+# Power-cut campaign results
+
+Each boot runs Debian 13's armmp kernel (6.12.121+deb13) in QEMU. It loads `simmlc`
+(simulated MLC NAND, persistent across boots) and `mlcguard`, attaches UBI, mounts
+UBIFS and verifies every file that earlier boots fsync'ed (sha256 manifest). It
+then writes until `simmlc` injects a power cut, damaging pages as MLC does: an
+interrupted upper-page program destroys its paired lower page. The next boot
+verifies again.
+
+| Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
+|---|---|---|---|---|---|---|
+| guard-20 (`mlcguard`) | 20 | 9 | 11 | 0 | 0 | 584 |
+| guard-20-final (`mlcguard`, final `/init`) | 20 | 4 | 16 | 0 | 0 | 513 |
+| guard-erasecut-10 (`mlcguard`, cuts aimed at erases) | 10 | 0 | 0 | 10 | 0 | 646 |
+| **guard-500 (`mlcguard`, seed 7)** | **500** | **155** | **342** | **3** | **0** | **14445** |
+| passthrough-20 (control: protection off) | 5 | 1 | 3 | 0 | **1** | 76 |
+| slcemu-20 (ideal SLC mode, rig sanity check) | 20 | 0 | 20 | 0 | 0 | 786 |
+| slcpart-3 (kernel slc-mode partitions) | 2 | 0 | 1 | 0 | **1** | 0 |
+
+- **guard-500:** 500 consecutive boots on one simulated flash, 0 verify failures,
+  0 NAND programming-order violations. Runtime 6971 s. It ran the
+  pre-cleanup `mlcguard` build.
+- **passthrough-20:** without protection, the first upper-page cut made UBIFS
+  unmountable at the next boot (`corruption -3`).
+- **slcpart-3:** the kernel's own `slc-mode` partitions fail after one cut on 6.12:
+  a short read on an uncorrectable page triggers `WARN mtdcore.c:1533`, UBI
+  returns `-EIO` and UBIFS does not mount.
+
+Damage model limits: cuts land between flash operations (damage is applied, then
+the guest restarts). The pairing scheme (distance 3) is assumed, not yet confirmed
+on the real chip.
+
+Per-boot data: `<campaign>.summary.tsv`.

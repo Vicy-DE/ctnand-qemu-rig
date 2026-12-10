@@ -1,0 +1,322 @@
+#!/bin/sh
+# /init of the ctnand QEMU power-cut rig (PID 1, busybox ash, Debian armmp kernel).
+#
+# simmlc (persistent MLC NAND sim on /dev/vda) -> mlcguard "rootfs" -> UBI -> UBIFS
+# Each boot: attach + mount, verify the manifest of fsync'ed files, print stats,
+# arm a random power cut in simmlc, then run a write workload until the cut
+# (emergency_restart -> QEMU exits because of -no-reboot).
+#
+# Kernel command line options (all optional):
+#   CONTROL=passthrough   same run with mlcguard passthrough=1 (unprotected control)
+#   rig.mode=guard|passthrough|direct|slcemu|slcpart
+#       guard        default: UBI on mlcguard (lower=simmlc)
+#       passthrough  = CONTROL=passthrough
+#       direct       UBI straight on the raw MLC simmlc (expected: UBI refuses MLC)
+#       slcemu       UBI on simmlc slc_mode=1 (lower pages only, type NAND):
+#                    ideal SLC baseline that validates the rig itself, no mlcguard
+#       slcpart      UBI on a kernel MTD_SLC_ON_MLC_EMULATION partition of simmlc
+#   rig.seed=N rig.boot=N rig.cutmax=N rig.nocut=1
+#   rig.cutkind=MASK (ops counted towards the cut: 1 lower prog, 2 upper prog, 4 erase; default 7) rig.blocks=N rig.files=N
+#   rig.maxsize=BYTES rig.iter=N rig.pool=N (mlcguard pool_blocks, default 16)
+#   rig.guardargs=a=1,b=2 rig.trace=1 rig.shell=1
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
+/bin/busybox --install -s /bin
+mount -t debugfs debugfs /sys/kernel/debug
+exec </dev/console >/dev/console 2>&1
+LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf
+export LD_LIBRARY_PATH
+
+say() { echo "RIG: $*"; }
+
+MODE=guard SEED=1 BOOT=0 CUTMAX=1500 NOCUT=0 BLOCKS=128 FILES=32 MAXSIZE=262144
+CUTKIND=7 ITER= POOL=16 GUARDARGS= TRACE=0 SHELL_AT_END=0
+for a in $(cat /proc/cmdline); do
+	case "$a" in
+	CONTROL=passthrough) MODE=passthrough ;;
+	rig.mode=*) MODE=${a#*=} ;;
+	rig.seed=*) SEED=${a#*=} ;;
+	rig.boot=*) BOOT=${a#*=} ;;
+	rig.cutmax=*) CUTMAX=${a#*=} ;;
+	rig.cutkind=*) CUTKIND=${a#*=} ;;
+	rig.nocut=1) NOCUT=1 ;;
+	rig.blocks=*) BLOCKS=${a#*=} ;;
+	rig.files=*) FILES=${a#*=} ;;
+	rig.maxsize=*) MAXSIZE=${a#*=} ;;
+	rig.iter=*) ITER=${a#*=} ;;
+	rig.pool=*) POOL=${a#*=} ;;
+	rig.guardargs=*) GUARDARGS=$(echo "${a#*=}" | tr ',' ' ') ;;
+	rig.trace=1) TRACE=1 ;;
+	rig.shell=1) SHELL_AT_END=1 ;;
+	esac
+done
+RANDOM=$SEED
+
+end_boot() {
+	say "END $1"
+	sync
+	if [ "$SHELL_AT_END" = 1 ]; then
+		say "rig.shell=1: interactive shell, 'exit' powers off"
+		setsid cttyhack sh
+	fi
+	poweroff -f
+	sleep 5
+	echo o >/proc/sysrq-trigger
+}
+
+dump_kmsg() { dmesg | grep -iE "$1" | tail -n "${2:-20}" | sed 's/^/RIG-KMSG: /'; }
+
+print_stats() {
+	for s in /sys/kernel/debug/mlcguard/*/stats; do
+		[ -f "$s" ] && sed "s|^|MLCGUARD-STATS |" "$s"
+	done
+	for s in /sys/kernel/debug/simmlc/*/stats; do
+		[ -f "$s" ] && sed "s|^|SIMMLC-STATS |" "$s"
+	done
+}
+
+say "BOOT $BOOT mode=$MODE seed=$SEED cutmax=$CUTMAX kernel=$(uname -r)"
+
+# ---- modules ----------------------------------------------------------------
+MD=/lib/modules/$(uname -r)
+for m in $(cat "$MD/load-order"); do
+	insmod "$MD/$m.ko" || { say "SETUP FAIL insmod $m"; end_boot setup-fail; }
+done
+i=0
+while [ ! -b /dev/vda ]; do
+	i=$((i + 1))
+	[ $i -gt 200 ] && { say "SETUP FAIL no /dev/vda (virtio disk missing?)"; end_boot setup-fail; }
+	sleep 0.05
+done
+
+SIMARGS="disk=/dev/vda blocks=$BLOCKS seed=$SEED"
+[ "$MODE" = slcemu ] && SIMARGS="$SIMARGS slc_mode=1"
+[ "$MODE" = slcpart ] && SIMARGS="$SIMARGS slc_part=1"
+[ "$TRACE" = 1 ] && SIMARGS="$SIMARGS trace=1"
+insmod "$MD/simmlc.ko" $SIMARGS || { say "SETUP FAIL insmod simmlc $SIMARGS"; dump_kmsg simmlc; end_boot setup-fail; }
+FRESH=$(cat /sys/module/simmlc/parameters/fresh)
+say "simmlc loaded ($SIMARGS) fresh=$FRESH"
+
+case "$MODE" in
+guard | passthrough)
+	[ -f "$MD/mlcguard.ko" ] || { say "SETUP FAIL mlcguard.ko is not in this initramfs"; end_boot setup-fail; }
+	GA="lower=simmlc name=rootfs pool_blocks=$POOL"
+	[ "$MODE" = passthrough ] && GA="$GA passthrough=1"
+	GA="$GA $GUARDARGS"
+	# shellcheck disable=SC2086
+	insmod "$MD/mlcguard.ko" $GA || { say "SETUP FAIL insmod mlcguard $GA"; dump_kmsg mlcguard 40; end_boot setup-fail; }
+	say "mlcguard loaded ($GA)"
+	TARGET=rootfs
+	;;
+direct) TARGET=simmlc ;;
+slcemu | slcpart) TARGET=simmlc-slc ;;
+*) say "SETUP FAIL unknown mode $MODE"; end_boot setup-fail ;;
+esac
+
+mtdnum() { awk -v n="\"$1\"" '$4 == n { sub(/^mtd/, "", $1); sub(/:$/, "", $1); print $1 }' /proc/mtd; }
+# mlcguard binds asynchronously (work item after the MTD notifier): poll for
+# the target MTD, up to 60 s (scan + recovery of the pool happen before it).
+i=0
+MTDN=$(mtdnum "$TARGET")
+while [ -z "$MTDN" ] && [ $i -lt 600 ]; do
+	sleep 0.1
+	i=$((i + 1))
+	MTDN=$(mtdnum "$TARGET")
+done
+sed 's/^/RIG-PROC-MTD: /' /proc/mtd
+if [ -z "$MTDN" ]; then
+	dump_kmsg 'mlcguard|simmlc' 40
+	if [ "$FRESH" = 1 ]; then
+		say "SETUP FAIL no MTD named $TARGET after 60 s"
+		end_boot setup-fail
+	fi
+	print_stats
+	say "VERIFY FAIL no MTD named $TARGET after 60 s (mlcguard did not bind)"
+	end_boot verify-fail
+fi
+say "MTD $TARGET appeared after $((i * 100)) ms"
+say "UBI target: mtd$MTDN ($TARGET, type $(cat /sys/class/mtd/mtd$MTDN/type))"
+
+wait_dev() {
+	i=0
+	while [ ! -e "$1" ]; do
+		i=$((i + 1))
+		[ $i -gt 100 ] && return 1
+		sleep 0.05
+	done
+}
+
+if [ "$MODE" = direct ]; then
+	if ubiattach -m "$MTDN" -d 0; then
+		say "DIRECT RESULT: UBI attached to the raw MLC device (UNEXPECTED)"
+	else
+		say "DIRECT RESULT: ubiattach refused the raw MLC device (expected)"
+	fi
+	dump_kmsg 'ubi' 5
+	end_boot direct-done
+fi
+
+# ---- attach + mount ---------------------------------------------------------
+if [ "$FRESH" = 1 ]; then
+	say "FIRST BOOT: ubiformat mtd$MTDN + create volume rootfs"
+	ubiformat "/dev/mtd$MTDN" -y -q || { say "SETUP FAIL ubiformat"; dump_kmsg 'ubi|mtd|simmlc|mlcguard' 40; end_boot setup-fail; }
+	ubiattach -m "$MTDN" -d 0 || { say "SETUP FAIL ubiattach after format"; dump_kmsg 'ubi|mlcguard' 40; end_boot setup-fail; }
+	wait_dev /dev/ubi0 || { say "SETUP FAIL no /dev/ubi0"; end_boot setup-fail; }
+	ubimkvol /dev/ubi0 -N rootfs -m || { say "SETUP FAIL ubimkvol"; end_boot setup-fail; }
+else
+	ubiattach -m "$MTDN" -d 0 || { say "VERIFY FAIL ubiattach failed"; dump_kmsg 'ubi|mlcguard|simmlc' 60; print_stats; end_boot verify-fail; }
+	wait_dev /dev/ubi0 || { say "VERIFY FAIL no /dev/ubi0 after attach"; end_boot verify-fail; }
+fi
+mount -t ubifs ubi0:rootfs /mnt || { say "VERIFY FAIL mount ubi0:rootfs failed"; dump_kmsg 'ubi|mlcguard|simmlc' 60; print_stats; end_boot verify-fail; }
+say "mounted ubi0:rootfs on /mnt"
+# Read the whole UBI volume once: mlcguard keeps patches live until the
+# patched page is read, and reading lets UBI scrub them. Informational only.
+if dd if=/dev/ubi0_0 of=/dev/null bs=1048576 2>/tmp/volread; then
+	say "VOLREAD ok $(tail -n 1 /tmp/volread)"
+else
+	say "VOLREAD ERROR $(tail -n 1 /tmp/volread)"
+	dump_kmsg 'ubi|mlcguard|simmlc' 10
+fi
+cd /mnt || end_boot setup-fail
+mkdir -p data .tmp
+rm -f .tmp/*
+
+# ---- verify -----------------------------------------------------------------
+# MANIFEST records (append-only, fsync'ed after every append):
+#   I <path> <sha256>   intent: atomic replace (tmp + fsync + rename + dir fsync) follows
+#   W <path> <sha256>   intent: in-place truncating rewrite + fsync follows
+#   C <path> <sha256>   committed: the data fsync returned
+# A committed path must hold its last committed content, or the content of an
+# atomic replace (I) issued after it, or - after an uncommitted in-place rewrite
+# (W) - anything but "missing". Never-committed paths are not checked.
+# Malformed lines (a torn, never-fsync'ed tail) are counted, not fatal.
+verify() {
+	if [ ! -f MANIFEST ]; then
+		if [ "$FRESH" = 1 ]; then
+			: >MANIFEST
+			fsync MANIFEST
+			fsync .
+			say "VERIFY PASS 0 files=0 indeterminate=0 malformed=0 (fresh volume)"
+			return 0
+		fi
+		say "VERIFY FAIL MANIFEST missing"
+		return 1
+	fi
+	tr -d '\000' <MANIFEST | awk '
+		NF == 3 && ($1 == "I" || $1 == "W" || $1 == "C") && length($3) == 64 && $3 ~ /^[0-9a-f]+$/ {
+			seen[$2] = 1
+			if ($1 == "C") {
+				# the newest op on this path completed: it defines the content
+				ncommit++; com[$2] = $3; pend[$2] = ""; dirty[$2] = 0
+			} else {
+				pend[$2] = pend[$2] " " $3
+				if ($1 == "W") dirty[$2] = 1
+			}
+			next
+		}
+		NF > 0 && $1 !~ /^#/ { bad++ }
+		END {
+			for (p in seen)
+				print "F", p, (p in com ? com[p] : "-"), (dirty[p] ? 1 : 0), pend[p]
+			print "N", ncommit + 0, bad + 0
+		}' >/tmp/expect
+	fails=0 nfiles=0 nind=0 ncommit=0 nbad=0
+	while read -r t p c d pd; do
+		if [ "$t" = N ]; then
+			ncommit=$p nbad=$c
+			continue
+		fi
+		if [ "$c" = - ]; then
+			nind=$((nind + 1)) # never committed: any state is fine
+			continue
+		fi
+		if [ -f "$p" ]; then
+			act=$(sha256sum "$p" | cut -d' ' -f1)
+		else
+			act=missing
+		fi
+		nfiles=$((nfiles + 1))
+		[ "$act" = "$c" ] && continue
+		case " $pd " in *" $act "*) continue ;; esac # an uncommitted atomic replace landed
+		if [ "$d" = 1 ] && [ "$act" != missing ]; then
+			nind=$((nind + 1)) # uncommitted in-place rewrite: content undefined
+			continue
+		fi
+		say "VERIFY MISMATCH $p committed=$c actual=$act dirty=$d pending=[${pd# }]"
+		fails=$((fails + 1))
+	done </tmp/expect
+	if [ $fails -eq 0 ]; then
+		say "VERIFY PASS $ncommit files=$nfiles indeterminate=$nind malformed=$nbad"
+		return 0
+	fi
+	say "VERIFY FAIL mismatches=$fails commits=$ncommit files=$nfiles malformed=$nbad"
+	return 1
+}
+
+if ! verify; then
+	dump_kmsg 'ubi|mlcguard|simmlc' 40
+	print_stats
+	end_boot verify-fail
+fi
+print_stats
+df -k /mnt | sed 's/^/RIG-DF: /'
+
+# ---- workload until the power cut ---------------------------------------------
+printf '\n# boot %s seed %s mode %s\n' "$BOOT" "$SEED" "$MODE" >>MANIFEST
+fsync MANIFEST
+if [ "$NOCUT" = 1 ]; then
+	say "rig.nocut=1: no power cut armed"
+	ITER=${ITER:-$((FILES * 2))}
+else
+	ITER=${ITER:-100000}
+	echo "$CUTKIND" >/sys/module/simmlc/parameters/cut_kind
+	echo "$CUTMAX" >/sys/module/simmlc/parameters/cut_random
+	say "ARMED random power cut within the next $CUTMAX ops of kind mask $CUTKIND ($(dmesg | grep 'power cut armed' | tail -n 1 | sed 's/.*armed //'))"
+fi
+
+i=0
+while [ $i -lt "$ITER" ]; do
+	slot=$((RANDOM % FILES))
+	f=data/f$slot
+	t=.tmp/n$slot
+	size=$(((RANDOM * 32768 + RANDOM) % MAXSIZE + 1))
+	if [ $((RANDOM % 3)) -eq 0 ]; then
+		yes "boot $BOOT iter $i seed $SEED" | head -c "$size" >"$t"
+	else
+		head -c "$size" /dev/urandom >"$t"
+	fi
+	sha=$(sha256sum "$t" | cut -d' ' -f1)
+	if [ $((RANDOM % 4)) -eq 0 ] && [ -f "$f" ]; then
+		op=rewrite
+		echo "W $f $sha" >>MANIFEST
+		fsync MANIFEST || { say "WORKLOAD manifest fsync failed"; break; }
+		cat "$t" >"$f"
+		fsync "$f" || { say "WORKLOAD fsync $f failed"; break; }
+		rm -f "$t"
+	else
+		op=replace
+		echo "I $f $sha" >>MANIFEST
+		fsync MANIFEST || { say "WORKLOAD manifest fsync failed"; break; }
+		fsync "$t" || { say "WORKLOAD fsync $t failed"; break; }
+		mv -f "$t" "$f"
+		fsync data || { say "WORKLOAD fsync data/ failed"; break; }
+	fi
+	echo "C $f $sha" >>MANIFEST
+	fsync MANIFEST || { say "WORKLOAD manifest fsync failed"; break; }
+	echo "COMMIT $BOOT $i $op $f $size $sha"
+	i=$((i + 1))
+done
+
+# Only reached if the cut did not fire (or the workload broke).
+echo 0 >/sys/module/simmlc/parameters/cut_after
+say "workload ended after $i iterations without a power cut"
+print_stats
+cd /
+umount /mnt || say "umount failed"
+ubidetach -d 0 || say "ubidetach failed"
+say "BOOT CLEAN-END"
+end_boot clean
