@@ -1,0 +1,201 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	secs	note
+1	CUT	0	42	2132	lower page program block 4 page 249 -> damaged page 249	0/0	11	
+2	CUT	42	49	2003	upper page program block 67 page 222 -> damaged pages 222 (target) and 219 (partner lower)	1/0	13	
+3	CUT	91	8	924	upper page program block 72 page 96 -> damaged pages 96 (target) and 93 (partner lower)	1/0	8	
+4	CUT	99	10	812	lower page program block 74 page 209 -> damaged page 209	1/0	8	
+5	CUT	109	22	1519	lower page program block 4 page 243 -> damaged page 243	1/0	10	
+6	CUT	131	41	1058	lower page program block 7 page 187 -> damaged page 187	1/0	11	
+7	CUT	172	46	2488	upper page program block 96 page 140 -> damaged pages 140 (target) and 137 (partner lower)	1/0	13	
+8	CUT	218	7	749	upper page program block 101 page 26 -> damaged pages 26 (target) and 23 (partner lower)	1/0	8	
+9	CUT	225	47	1887	lower page program block 5 page 233 -> damaged page 233	1/0	13	
+10	CUT	272	40	1608	lower page program block 10 page 45 -> damaged page 45	1/0	11	
+11	CUT	312	17	1622	lower page program block 15 page 55 -> damaged page 55	1/0	10	
+12	CUT	329	57	2051	lower page program block 103 page 179 -> damaged page 179	1/0	13	
+13	CUT	386	41	1939	lower page program block 61 page 167 -> damaged page 167	1/0	12	
+14	CUT	427	28	1341	upper page program block 67 page 22 -> damaged pages 22 (target) and 19 (partner lower)	1/0	10	
+15	CUT	455	9	617	lower page program block 1 page 149 -> damaged page 149	1/0	8	
+16	CUT	464	11	759	lower page program block 3 page 243 -> damaged page 243	1/0	8	
+17	CUT	475	45	1573	lower page program block 82 page 253 -> damaged page 253	1/0	11	
+18	CUT	520	40	1787	upper page program block 91 page 30 -> damaged pages 30 (target) and 27 (partner lower)	1/0	11	
+19	CUT	560	24	988	upper page program block 96 page 66 -> damaged pages 66 (target) and 63 (partner lower)	1/0	10	
+20	CUT	584	1	773	upper page program block 97 page 84 -> damaged pages 84 (target) and 81 (partner lower)	1/0	7	
+21	CUT	585	38	1830	upper page program block 39 page 126 -> damaged pages 126 (target) and 123 (partner lower)	1/0	11	
+22	CUT	623	29	1288	lower page program block 12 page 89 -> damaged page 89	1/0	10	
+23	CUT	652	8	975	lower page program block 64 page 179 -> damaged page 179	1/0	8	
+24	CUT	660	58	2120	upper page program block 74 page 160 -> damaged pages 160 (target) and 157 (partner lower)	1/0	13	
+25	CUT	718	42	1623	lower page program block 10 page 57 -> damaged page 57	1/0	11	
+26	CUT	760	27	1601	upper page program block 109 page 24 -> damaged pages 24 (target) and 21 (partner lower)	1/0	11	
+27	CUT	787	11	1003	lower page program block 2 page 147 -> damaged page 147	1/0	8	
+28	CUT	798	38	1724	lower page program block 7 page 123 -> damaged page 123	1/0	12	
+29	CUT	836	21	1299	upper page program block 106 page 204 -> damaged pages 204 (target) and 201 (partner lower)	1/0	9	
+30	CUT	857	17	1464	lower page program block 15 page 207 -> damaged page 207	1/0	9	
+31	CUT	874	54	2152	lower page program block 96 page 183 -> damaged page 183	1/0	13	
+32	CUT	928	1	1087	lower page program block 8 page 211 -> damaged page 211	1/0	9	
+33	CUT	929	44	1713	lower page program block 13 page 115 -> damaged page 115	1/0	12	
+34	CUT	973	27	2061	lower page program block 3 page 89 -> damaged page 89	1/0	12	
+35	CUT	1000	12	818	lower page program block 6 page 29 -> damaged page 29	1/0	9	
+36	CUT	1012	39	1570	lower page program block 104 page 227 -> damaged page 227	1/0	12	
+37	CUT	1051	35	1854	lower page program block 73 page 129 -> damaged page 129	1/0	12	
+38	CUT	1086	19	999	lower page program block 3 page 149 -> damaged page 149	1/0	10	
+39	CUT	1105	3	1102	upper page program block 75 page 186 -> damaged pages 186 (target) and 183 (partner lower)	1/0	8	
+40	CUT	1108	12	754	lower page program block 8 page 245 -> damaged page 245	1/0	9	
+41	CUT	1120	18	2092	upper page program block 125 page 70 -> damaged pages 70 (target) and 67 (partner lower)	1/0	11	
+42	CUT	1138	31	1031	lower page program block 1 page 173 -> damaged page 173	1/0	11	
+43	CUT	1169	44	2100	upper page program block 25 page 106 -> damaged pages 106 (target) and 103 (partner lower)	1/0	13	
+44	CUT	1213	50	1879	upper page program block 114 page 20 -> damaged pages 20 (target) and 17 (partner lower)	1/0	13	
+45	CUT	1263	14	501	lower page program block 14 page 75 -> damaged page 75	1/0	9	
+46	CUT	1277	17	1435	upper page program block 37 page 40 -> damaged pages 40 (target) and 37 (partner lower)	1/0	11	
+47	CUT	1294	41	1212	upper page program block 61 page 234 -> damaged pages 234 (target) and 231 (partner lower)	1/0	12	
+48	CUT	1335	14	798	lower page program block 9 page 15 -> damaged page 15	1/0	9	
+49	CUT	1349	21	1330	upper page program block 123 page 216 -> damaged pages 216 (target) and 213 (partner lower)	1/0	9	
+50	CUT	1370	39	1792	lower page program block 99 page 149 -> damaged page 149	1/0	12	
+51	CUT	1409	41	1746	lower page program block 7 page 137 -> damaged page 137	1/0	11	
+52	CUT	1450	0	933	lower page program block 121 page 71 -> damaged page 71	1/0	8	
+53	CUT	1450	12	1218	upper page program block 32 page 18 -> damaged pages 18 (target) and 15 (partner lower)	1/0	9	
+54	CUT	1462	24	707	lower page program block 74 page 121 -> damaged page 121	1/0	10	
+55	CUT	1486	38	1439	lower page program block 4 page 189 -> damaged page 189	1/0	11	
+56	CUT	1524	60	1668	upper page program block 97 page 76 -> damaged pages 76 (target) and 73 (partner lower)	1/0	14	
+57	CUT	1584	12	806	upper page program block 41 page 230 -> damaged pages 230 (target) and 227 (partner lower)	1/0	9	
+58	CUT	1596	16	1075	upper page program block 77 page 58 -> damaged pages 58 (target) and 55 (partner lower)	1/0	10	
+59	CUT	1612	38	1159	lower page program block 3 page 5 -> damaged page 5	1/0	10	
+60	CUT	1650	45	1967	lower page program block 9 page 31 -> damaged page 31	1/0	11	
+61	CUT	1695	1	907	upper page program block 71 page 140 -> damaged pages 140 (target) and 137 (partner lower)	1/0	7	
+62	CUT	1696	11	798	lower page program block 44 page 57 -> damaged page 57	1/0	8	
+63	CUT	1707	20	1353	lower page program block 104 page 139 -> damaged page 139	1/0	15	
+64	CUT	1727	2	382	lower page program block 4 page 247 -> damaged page 247	1/0	21	
+65	CUT	1729	17	967	lower page program block 7 page 129 -> damaged page 129	1/0	13	
+66	CUT	1746	26	1141	lower page program block 10 page 245 -> damaged page 245	1/0	15	
+67	CUT	1772	42	2175	lower page program block 0 page 169 -> damaged page 169	1/0	15	
+68	CUT	1814	47	2128	lower page program block 111 page 71 -> damaged page 71	1/0	12	
+69	CUT	1861	1	259	lower page program block 7 page 169 -> damaged page 169	1/0	8	
+70	CUT	1862	18	882	lower page program block 10 page 71 -> damaged page 71	1/0	9	
+71	CUT	1880	27	1045	lower page program block 13 page 181 -> damaged page 181	1/0	11	
+72	CUT	1907	29	1601	upper page program block 111 page 8 -> damaged pages 8 (target) and 5 (partner lower)	1/0	10	
+73	CUT	1936	8	472	upper page program block 16 page 130 -> damaged pages 130 (target) and 127 (partner lower)	1/0	8	
+74	CUT	1944	47	1768	lower page program block 42 page 0 -> damaged page 0	1/0	12	
+75	CUT	1991	26	943	upper page program block 24 page 154 -> damaged pages 154 (target) and 151 (partner lower)	1/0	10	
+76	CUT	2017	26	1314	lower page program block 0 page 107 -> damaged page 107	1/0	10	
+77	CUT	2043	8	1280	lower page program block 56 page 103 -> damaged page 103	1/0	8	
+78	CUT	2051	42	2161	upper page program block 67 page 158 -> damaged pages 158 (target) and 155 (partner lower)	1/0	12	
+79	CUT	2093	23	1362	lower page program block 14 page 137 -> damaged page 137	1/0	10	
+80	CUT	2116	31	1572	lower page program block 3 page 23 -> damaged page 23	1/0	11	
+81	CUT	2147	9	534	lower page program block 56 page 179 -> damaged page 179	1/0	9	
+82	CUT	2156	45	2045	upper page program block 109 page 112 -> damaged pages 112 (target) and 109 (partner lower)	1/0	12	
+83	CUT	2201	34	1209	lower page program block 15 page 31 -> damaged page 31	1/0	11	
+84	CUT	2235	26	1409	lower page program block 82 page 153 -> damaged page 153	1/0	12	
+85	CUT	2261	7	639	lower page program block 36 page 47 -> damaged page 47	1/0	9	
+86	CUT	2268	46	1476	upper page program block 82 page 206 -> damaged pages 206 (target) and 203 (partner lower)	1/0	13	
+87	CUT	2314	37	1503	lower page program block 125 page 79 -> damaged page 79	1/0	12	
+88	CUT	2351	14	962	lower page program block 109 page 51 -> damaged page 51	1/0	10	
+89	CUT	2365	0	657	lower page program block 60 page 53 -> damaged page 53	1/0	8	
+90	CUT	2365	31	2509	lower page program block 9 page 133 -> damaged page 133	1/0	25	
+91	CUT	2396	22	780	lower page program block 71 page 127 -> damaged page 127	1/0	33	
+92	CUT	2418	18	822	upper page program block 16 page 254 -> damaged pages 254 (target) and 251 (partner lower)	1/0	12	
+93	CUT	2436	52	2500	lower page program block 6 page 125 -> damaged page 125	1/0	25	
+94	CUT	2488	36	1777	lower page program block 98 page 25 -> damaged page 25	1/0	16	
+95	CUT	2524	19	910	lower page program block 21 page 219 -> damaged page 219	1/0	10	
+96	CUT	2543	18	1014	lower page program block 98 page 163 -> damaged page 163	1/0	9	
+97	CUT	2561	1	1028	upper page program block 21 page 2 -> damaged pages 2 (target) and 0 (partner lower)	1/0	8	
+98	CUT	2562	43	2496	upper page program block 125 page 34 -> damaged pages 34 (target) and 31 (partner lower)	1/0	13	
+99	CUT	2605	24	2376	lower page program block 24 page 51 -> damaged page 51	1/0	11	
+100	CUT	2629	14	1102	lower page program block 5 page 217 -> damaged page 217	1/0	10	
+101	CUT	2643	2	904	lower page program block 36 page 61 -> damaged page 61	1/0	9	
+102	CUT	2645	29	1845	upper page program block 96 page 90 -> damaged pages 90 (target) and 87 (partner lower)	1/0	12	
+103	CUT	2674	22	1037	lower page program block 0 page 171 -> damaged page 171	1/0	10	
+104	CUT	2696	19	1349	lower page program block 47 page 171 -> damaged page 171	1/0	12	
+105	CUT	2715	39	2005	lower page program block 41 page 125 -> damaged page 125	1/0	16	
+106	CUT	2754	43	1903	upper page program block 41 page 50 -> damaged pages 50 (target) and 47 (partner lower)	1/0	14	
+107	CUT	2797	5	619	upper page program block 89 page 36 -> damaged pages 36 (target) and 33 (partner lower)	1/0	9	
+108	CUT	2802	23	870	lower page program block 4 page 61 -> damaged page 61	1/0	10	
+109	CUT	2825	32	1347	lower page program block 63 page 65 -> damaged page 65	1/0	12	
+110	CUT	2857	35	2949	lower page program block 0 page 171 -> damaged page 171	1/0	14	
+111	CUT	2892	0	795	upper page program block 41 page 172 -> damaged pages 172 (target) and 169 (partner lower)	1/0	8	
+112	CUT	2892	23	1208	lower page program block 82 page 233 -> damaged page 233	1/0	11	
+113	CUT	2915	39	1436	lower page program block 11 page 185 -> damaged page 185	1/0	13	
+114	CUT	2954	44	2523	lower page program block 2 page 137 -> damaged page 137	1/0	13	
+115	CUT	2998	6	625	lower page program block 100 page 213 -> damaged page 213	1/0	10	
+116	CUT	3004	23	1131	upper page program block 36 page 6 -> damaged pages 6 (target) and 3 (partner lower)	1/0	10	
+117	CUT	3027	35	1322	lower page program block 63 page 251 -> damaged page 251	1/0	12	
+118	CUT	3062	45	1883	lower page program block 0 page 225 -> damaged page 225	1/0	14	
+119	CUT	3107	4	966	lower page program block 3 page 129 -> damaged page 129	1/0	9	
+120	CUT	3111	11	1771	lower page program block 8 page 151 -> damaged page 151	1/0	10	
+121	CUT	3122	27	1148	lower page program block 59 page 185 -> damaged page 185	1/0	11	
+122	CUT	3149	39	1787	lower page program block 0 page 161 -> damaged page 161	1/0	12	
+123	CUT	3188	57	2035	lower page program block 70 page 249 -> damaged page 249	1/0	14	
+124	CUT	3245	10	1311	upper page program block 76 page 210 -> damaged pages 210 (target) and 207 (partner lower)	1/0	11	
+125	CUT	3255	24	1080	lower page program block 59 page 7 -> damaged page 7	1/0	12	
+126	CUT	3279	36	1266	upper page program block 21 page 10 -> damaged pages 10 (target) and 7 (partner lower)	1/0	32	
+127	CUT	3315	61	1760	lower page program block 6 page 147 -> damaged page 147	1/0	33	
+128	CUT	3376	14	1110	upper page program block 59 page 28 -> damaged pages 28 (target) and 25 (partner lower)	1/0	15	
+129	CUT	3390	21	922	lower page program block 70 page 119 -> damaged page 119	1/0	50	
+130	CUT	3411	41	1836	lower page program block 70 page 185 -> damaged page 185	1/0	12	
+131	CUT	3452	46	1794	lower page program block 6 page 167 -> damaged page 167	1/0	13	
+132	CUT	3498	11	1212	upper page program block 24 page 78 -> damaged pages 78 (target) and 75 (partner lower)	1/0	10	
+133	CUT	3509	25	1283	upper page program block 58 page 162 -> damaged pages 162 (target) and 159 (partner lower)	1/0	14	
+134	CUT	3534	38	1534	upper page program block 58 page 184 -> damaged pages 184 (target) and 181 (partner lower)	1/0	17	
+135	CUT	3572	43	2089	upper page program block 58 page 114 -> damaged pages 114 (target) and 111 (partner lower)	1/0	18	
+136	CUT	3615	42	2020	lower page program block 14 page 59 -> damaged page 59	1/0	17	
+137	CUT	3657	36	1150	lower page program block 101 page 165 -> damaged page 165	1/0	21	
+138	CUT	3693	24	1471	upper page program block 70 page 162 -> damaged pages 162 (target) and 159 (partner lower)	1/0	28	
+139	CUT	3717	1	500	lower page program block 7 page 71 -> damaged page 71	1/0	12	
+140	CUT	3718	45	1856	upper page program block 115 page 202 -> damaged pages 202 (target) and 199 (partner lower)	1/0	15	
+141	CUT	3763	28	1440	lower page program block 115 page 27 -> damaged page 27	1/0	11	
+142	CUT	3791	11	710	lower page program block 2 page 211 -> damaged page 211	1/0	9	
+143	CUT	3802	52	2478	lower page program block 76 page 141 -> damaged page 141	1/0	15	
+144	CUT	3854	11	846	upper page program block 101 page 74 -> damaged pages 74 (target) and 71 (partner lower)	1/0	9	
+145	CUT	3865	52	1893	lower page program block 76 page 91 -> damaged page 91	1/0	23	
+146	CUT	3917	40	2067	upper page program block 89 page 52 -> damaged pages 52 (target) and 49 (partner lower)	1/0	61	
+147	CUT	3957	29	1403	lower page program block 11 page 163 -> damaged page 163	1/0	14	
+148	CUT	3986	5	706	lower page program block 103 page 63 -> damaged page 63	1/0	11	
+149	CUT	3991	43	1717	lower page program block 120 page 27 -> damaged page 27	1/0	15	
+150	CUT	4034	31	1468	lower page program block 6 page 207 -> damaged page 207	1/0	18	
+151	CUT	4065	14	1263	upper page program block 103 page 150 -> damaged pages 150 (target) and 147 (partner lower)	1/0	11	
+152	CUT	4079	38	1734	lower page program block 15 page 127 -> damaged page 127	1/0	13	
+153	CUT	4117	22	1216	lower page program block 3 page 39 -> damaged page 39	1/0	11	
+154	CUT	4139	10	613	lower page program block 5 page 145 -> damaged page 145	1/0	10	
+155	CUT	4149	47	2180	upper page program block 24 page 30 -> damaged pages 30 (target) and 27 (partner lower)	1/0	14	
+156	CUT	4196	27	1183	upper page program block 77 page 218 -> damaged pages 218 (target) and 215 (partner lower)	1/0	11	
+157	CUT	4223	12	1488	upper page program block 88 page 180 -> damaged pages 180 (target) and 177 (partner lower)	1/0	11	
+158	CUT	4235	3	874	upper page program block 83 page 208 -> damaged pages 208 (target) and 205 (partner lower)	1/0	9	
+159	CUT	4238	46	2389	upper page program block 36 page 6 -> damaged pages 6 (target) and 3 (partner lower)	1/0	46	
+160	CUT	4284	1	522	upper page program block 102 page 40 -> damaged pages 40 (target) and 37 (partner lower)	1/0	34	
+161	CUT	4285	44	1658	lower page program block 93 page 111 -> damaged page 111	1/0	16	
+162	CUT	4329	30	1434	lower page program block 108 page 11 -> damaged page 11	1/0	14	
+163	CUT	4359	15	894	lower page program block 11 page 79 -> damaged page 79	1/0	10	
+164	CUT	4374	50	2199	lower page program block 1 page 183 -> damaged page 183	1/0	19	
+165	CUT	4424	38	1988	lower page program block 7 page 41 -> damaged page 41	1/0	13	
+166	CUT	4462	26	1343	lower page program block 11 page 123 -> damaged page 123	1/0	14	
+167	CUT	4488	5	1247	lower page program block 88 page 199 -> damaged page 199	1/0	15	
+168	CUT	4493	45	2206	lower page program block 88 page 191 -> damaged page 191	1/0	17	
+169	CUT	4538	5	986	erase of block 120 interrupted -> 121 damaged, 135 erased pages	1/0	9	
+170	CUT	4543	12	1370	lower page program block 72 page 189 -> damaged page 189	1/0	9	
+171	CUT	4555	26	1536	lower page program block 72 page 73 -> damaged page 73	1/0	10	
+172	CUT	4581	42	1510	lower page program block 4 page 233 -> damaged page 233	1/0	13	
+173	CUT	4623	51	2429	lower page program block 77 page 101 -> damaged page 101	1/0	13	
+174	CUT	4674	9	960	upper page program block 41 page 166 -> damaged pages 166 (target) and 163 (partner lower)	1/0	9	
+175	CUT	4683	20	1579	upper page program block 82 page 236 -> damaged pages 236 (target) and 233 (partner lower)	1/0	10	
+176	CUT	4703	9	1268	upper page program block 58 page 156 -> damaged pages 156 (target) and 153 (partner lower)	1/0	9	
+177	CUT	4712	29	1571	lower page program block 12 page 21 -> damaged page 21	1/0	11	
+178	CUT	4741	36	2302	lower page program block 2 page 249 -> damaged page 249	1/0	12	
+179	CUT	4777	47	1891	upper page program block 93 page 112 -> damaged pages 112 (target) and 109 (partner lower)	1/0	13	
+180	CUT	4824	3	848	upper page program block 56 page 196 -> damaged pages 196 (target) and 193 (partner lower)	1/0	8	
+181	CUT	4827	16	1688	lower page program block 15 page 99 -> damaged page 99	1/0	10	
+182	CUT	4843	24	1706	lower page program block 4 page 105 -> damaged page 105	1/0	11	
+183	CUT	4867	37	1865	lower page program block 25 page 197 -> damaged page 197	1/0	12	
+184	CUT	4904	40	2349	lower page program block 75 page 147 -> damaged page 147	1/0	12	
+185	CUT	4944	52	2698	upper page program block 68 page 88 -> damaged pages 88 (target) and 85 (partner lower)	1/0	14	
+186	CUT	4996	5	730	lower page program block 21 page 213 -> damaged page 213	1/0	9	
+187	CUT	5001	18	1341	upper page program block 77 page 182 -> damaged pages 182 (target) and 179 (partner lower)	1/0	10	
+188	CUT	5019	23	1653	lower page program block 68 page 13 -> damaged page 13	1/0	11	
+189	CUT	5042	44	1886	lower page program block 102 page 229 -> damaged page 229	1/0	12	
+190	CUT	5086	55	2620	upper page program block 25 page 212 -> damaged pages 212 (target) and 209 (partner lower)	1/0	15	
+191	CUT	5141	9	1278	upper page program block 117 page 100 -> damaged pages 100 (target) and 97 (partner lower)	1/0	52	
+192	CUT	5150	2	769	lower page program block 5 page 253 -> damaged page 253	1/0	15	
+193	CUT	5152	17	1687	upper page program block 68 page 98 -> damaged pages 98 (target) and 95 (partner lower)	1/0	15	
+194	CUT	5169	24	1869	lower page program block 15 page 217 -> damaged page 217	1/0	11	
+195	CUT	5193	37	2045	lower page program block 82 page 221 -> damaged page 221	1/0	15	
+196	CUT	5230	54	2720	lower page program block 72 page 187 -> damaged page 187	1/0	16	
+197	CUT	5284	10	1304	lower page program block 1 page 99 -> damaged page 99	1/0	9	
+198	CUT	5294	24	1555	lower page program block 72 page 19 -> damaged page 19	1/0	12	
+199	CUT	5318	27	1328	upper page program block 58 page 204 -> damaged pages 204 (target) and 201 (partner lower)	1/0	26	
+200	CUT	5345	16	1352	lower page program block 76 page 235 -> damaged page 235	1/0	10	

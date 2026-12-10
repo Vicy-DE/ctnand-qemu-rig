@@ -13,6 +13,7 @@ verifies again.
 | guard-20-final (`mlcguard`, final `/init`) | 20 | 4 | 16 | 0 | 0 | 513 |
 | guard-erasecut-10 (`mlcguard`, cuts aimed at erases) | 10 | 0 | 0 | 10 | 0 | 646 |
 | **guard-500 (`mlcguard`, seed 7)** | **500** | **155** | **342** | **3** | **0** | **14445** |
+| **guard-200-v2 (cleaned-up `mlcguard`, seed 11)** | **200** | **67** | **132** | **1** | **0** | **5345** |
 | passthrough-20 (control: protection off) | 5 | 1 | 3 | 0 | **1** | 76 |
 | slcemu-20 (ideal SLC mode, rig sanity check) | 20 | 0 | 20 | 0 | 0 | 786 |
 | slcpart-3 (kernel slc-mode partitions) | 2 | 0 | 1 | 0 | **1** | 0 |
@@ -20,6 +21,7 @@ verifies again.
 - **guard-500:** 500 consecutive boots on one simulated flash, 0 verify failures,
   0 NAND programming-order violations. Runtime 6971 s. It ran the
   pre-cleanup `mlcguard` build.
+- **guard-200-v2:** regression run after the cleanup and optimization pass of `mlcguard` (batched reads, request-buffer backups, CLEAN record). 200 boots on a fresh flash, 0 verify failures. Runtime 2612 s.
 - **passthrough-20:** without protection, the first upper-page cut made UBIFS
   unmountable at the next boot (`corruption -3`).
 - **slcpart-3:** the kernel's own `slc-mode` partitions fail after one cut on 6.12:
