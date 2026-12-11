@@ -1,199 +1,317 @@
-# ctnand QEMU power-cut rig
+# ctnand-qemu-rig
 
-End-to-end test of **real Debian 13 armhf kernel code** (UBI, UBIFS, MTD core)
-on top of `mlcguard` on top of a simulated, persistent MLC NAND (`simmlc`) with
-power-cut injection. Every power cut is a real QEMU exit; data must survive
-into the next boot.
+A power-cut test rig for MLC NAND flash, without the flash. It boots a stock
+Debian ARM kernel in QEMU on top of a simulated MLC NAND, cuts the power in
+the middle of a write, boots again and checks that every file an application
+had `fsync`'ed is still there. Then it does that again, hundreds of times, on
+the same simulated chip.
+
+It exists to test [`mlcguard`](https://github.com/Vicy-DE/mlcguard), a Linux
+MTD driver that makes UBI/UBIFS safe on raw MLC NAND. Current state: 760
+boots with an injected power cut in guard mode, 0 lost files. The same
+campaign without the protection loses the file system after the first cut
+that hits an upper page. Details: [results/RESULTS.md](results/RESULTS.md).
+
+## The problem: paired pages
+
+An MLC NAND cell stores two bits, and the two bits belong to two different
+pages. The "lower" page is programmed first, the "upper" page later, into the
+same cells. If power fails while the upper page is being programmed, the
+cells are left in an undefined state and the lower page is lost too. That
+lower page may hold data written long before, data the file system already
+reported as safely on flash.
+
+UBI and UBIFS assume that a power cut damages only the page being written.
+On MLC NAND that assumption is wrong, which is why mainline UBI refuses to
+attach to MLC devices at all. `mlcguard` sits between the raw MLC device and
+UBI and presents a device on which the assumption holds again: before it
+programs an upper page, it writes a copy of the partner lower page to a
+backup pool, and after a power cut it serves the damaged lower page from that
+copy until UBI has moved the data away.
+
+Paired-page loss is hard to test on hardware: the cut has to land inside a
+window of about a millisecond, and a real chip does not tell you which
+pages it damaged. The simulator makes every cut land on a program or erase
+operation and records exactly what it destroyed.
+
+## Architecture
 
 ```
- guest (qemu-system-arm -M virt, Debian linux-image-6.12.121+deb13-armmp)
-   UBIFS  (fsync'ed workload + sha256 manifest)
-   UBI    (stock Debian ubi.ko / ubifs.ko)
-   mlcguard  "rootfs" MTD, type NANDFLASH        <- module under test
-   simmlc    "simmlc" MTD, type MLCNANDFLASH     <- test-only simulator
-   /dev/vda  virtio-blk  ==  host file runs/<campaign>/disk.img
+ host                                     guest: qemu-system-arm -M virt (TCG)
+ ----                                     -----------------------------------
+ run-campaign.sh                          Debian 13 kernel 6.12.121 armmp (stock binary)
+   boots QEMU N times,                      /init        workload, sha256 manifest, verification
+   parses each console log                  UBIFS        stock Debian module
+                                            UBI          stock Debian module
+                                            mlcguard     module under test, exports SLC-like "rootfs"
+                                            simmlc       simulated MLC NAND with power-cut injection
+ runs/<campaign>/disk.img  <-- virtio-blk --  /dev/vda   the "flash chip", persistent across boots
 ```
 
-## Prerequisites
+- **Kernel, UBI, UBIFS, MTD core** are the unmodified Debian binaries from
+  `linux-image-6.12.121+deb13-armmp`. Nothing is rebuilt or patched.
+- **`mlcguard`** is built from source against Debian's headers.
+- **`simmlc`** ([simmlc/simmlc.c](simmlc/simmlc.c)) is a test-only MTD driver
+  that drives no hardware. It keeps the flash content in a disk image, checks
+  the NAND programming rules and injects the power cuts.
+- **`/init`** ([initramfs/init](initramfs/init)) is a shell script running as
+  PID 1 on busybox. It is the whole in-guest test.
+- A **power cut** is real for the guest: `simmlc` applies the damage, calls
+  `emergency_restart()`, and QEMU exits. No unmount, no sync, no shutdown
+  code runs. The next boot sees the flash as the cut left it.
 
-To run: `sudo apt install qemu-system-arm` (the only package you need; it is
-already installed on this PC: QEMU 10.2.1). `timeout` comes from coreutils.
+### One boot
 
-To rebuild (all already present here): `arm-linux-gnueabihf-gcc`, `make`,
-`curl`, `dpkg-deb`, `xz`, `cpio`, `fakeroot`, `python3`. Nothing is installed
-or loaded on the host; kernel modules are only ever loaded inside QEMU.
+1. Load the stock modules, `simmlc` and `mlcguard`; attach UBI; mount UBIFS.
+   Only the very first boot on a fresh image formats. Later, a failed attach
+   or mount is a test failure.
+2. Read the whole UBI volume once, then verify the manifest (below) and print
+   `RIG: VERIFY PASS` or `RIG: VERIFY FAIL`.
+3. Arm a power cut at a random flash operation within the next 1500.
+4. Run the workload until the cut fires. Per iteration: write a file of
+   random size (1 byte to 256 KiB, one third compressible), `fsync` it, then
+   either atomically replace an existing file (rename plus directory `fsync`)
+   or rewrite one in place, and print a `COMMIT` line once the `fsync` of the
+   manifest returned.
 
-## Quick start
+### What counts as a failure
+
+The manifest is an append-only, `fsync`'ed log with one intent record before
+each operation and one commit record after it. On the next boot a committed
+file must hold exactly its last committed content (sha256). Two exceptions
+follow from POSIX, not from leniency: if an atomic replace was started but
+not committed, old or new content is correct, and if an in-place rewrite was
+started but not committed, any content is accepted but the file must exist.
+
+The host checks independently that no commit record was lost: the number of
+commit records found by a boot must be at least the number found by the
+previous boot plus the `COMMIT` lines the previous boot printed.
+
+A campaign stops at the first boot that shows any of: `VERIFY FAIL`, a NAND
+programming-rule violation reported by `simmlc`, a setup failure, a kernel
+panic, a timeout, or a log without any rig marker.
+
+## Running it
+
+Host requirements: an x86-64 Linux with `qemu-system-arm`,
+`arm-linux-gnueabihf-gcc`, `make`, `git`, `curl`, `dpkg-deb`, `xz`, `cpio`,
+`fakeroot` and `python3`. On Debian or Ubuntu these are the packages
+`qemu-system-arm gcc-arm-linux-gnueabihf make git curl dpkg xz-utils cpio
+fakeroot python3`. No root is needed. Nothing is installed on the host, and
+no kernel module is ever loaded on the host: all of that happens inside QEMU.
 
 ```
-./build-all.sh                       # fetch debs (sha256-pinned), KDIR, modules, initramfs
-./run-once.sh -f -m slcemu -N        # one interactive boot, no cut (Ctrl-A x quits)
-./run-campaign.sh -n 20              # 20 boots, UBI on mlcguard, random cuts
-./run-campaign.sh -n 20 -m passthrough   # control: same with mlcguard passthrough=1
-./run-campaign.sh -n 20 -m slcemu    # rig baseline without mlcguard (should always pass)
+make                      # fetch pinned inputs, build modules and initramfs (about 1 minute)
+make campaign N=50        # 50 boots with power cuts on mlcguard; must pass every boot
+make control              # the same without protection; succeeds if it FAILS to verify
+make baseline             # the same on ideal SLC, without mlcguard; validates the rig
+make once                 # one interactive boot without a cut (Ctrl-A x quits QEMU)
+make help                 # all targets and variables
 ```
 
-`build-modules.sh` builds `mlcguard.ko` from a *copy* of `../../mlcguard`
-(into `build/mlcguard`) when that directory has a `Kbuild` or `Makefile`;
-re-run `./build-modules.sh && ./build-initramfs.sh` after mlcguard changes.
+`make campaign` takes `N` (boots), `SEED`, `CUTMAX`, `MODE`, `OUTDIR` and
+`ARGS` (extra kernel arguments). The scripts behind the targets have more
+options; each prints them with `-h`:
 
-## Files
-
-| file | purpose |
+| Script | Purpose |
 |---|---|
-| `fetch-debs.sh` | downloads 8 pinned packages from deb.debian.org into `dl/<name>/`, checks sha256, `dpkg-deb -x` (no maintainer scripts) |
-| `build-kdir.sh` | assembles `kdir/` = Debian headers-armmp + headers-common + **amd64** kbuild tools |
-| `build-modules.sh` | builds `simmlc.ko` (+ `mlcguard.ko`), strips debug info, runs `tools/modcheck.py` |
-| `tools/modcheck.py` | offline modinfo: vermagic vs stock `ubi.ko`, every `__versions` CRC vs `Module.symvers` and vs the stock module |
-| `build-initramfs.sh` | `out/initrd.img` + `out/vmlinuz`; contents listed in `out/initramfs-contents.txt` |
-| `initramfs/init` | guest PID 1: modules, simmlc, mlcguard, UBI attach/format, verify, arm cut, workload |
-| `simmlc/simmlc.c` | the NAND simulator module |
-| `run-once.sh`, `run-campaign.sh` | host runners; `config.sh` holds versions and the QEMU command |
+| `fetch-debs.sh` | download the eight pinned Debian packages, check sha256, extract with `dpkg-deb -x` |
+| `fetch-mlcguard.sh` | provide the `mlcguard` sources (see below) |
+| `build-kdir.sh` | assemble Debian's out-of-tree module build tree under `kdir/` |
+| `build-modules.sh` | build `simmlc.ko` and `mlcguard.ko`, then check them with `tools/modcheck.py` |
+| `build-initramfs.sh` | assemble `out/initrd.img` and copy `out/vmlinuz` |
+| `run-campaign.sh` | N boots on one persistent flash image, with result parsing |
+| `run-once.sh` | one interactive boot |
+| `tools/modcheck.py` | offline ABI check: vermagic and every symbol CRC against Debian's `Module.symvers` and a stock module |
+| `tools/bench-boot.sh` | measure the fixed cost of one boot |
 
-Package versions: linux-image/headers `6.12.121+deb13-armmp` (6.12.121-1,
-trixie-security, the newest 6.12 in the archive), linux-headers-common and
-linux-kbuild (amd64) of the same version, busybox-static 1:1.37.0-6+b9,
-mtd-utils 1:2.3.0-1, libc6 2.41-12+deb13u6, coreutils 9.7-3 (only its `sync`,
-installed as `/usr/bin/fsync`, because Debian's busybox lacks an fsync applet).
+A boot takes 7 to 12 seconds, so 50 boots take about 8 minutes. Campaigns are
+independent of each other (one flash image each), so several can run in
+parallel with different `SEED` and `OUTDIR` values. A campaign is
+reproducible in its cut positions: boot *i* uses seed `SEED * 1000 + i`.
 
-## Modes (`-m`, or kernel arg `rig.mode=`; `CONTROL=passthrough` also works)
+### Where `mlcguard` comes from
 
-| mode | UBI attaches to | expected |
-|---|---|---|
-| `guard` (default) | mlcguard `rootfs` (lower=simmlc) | VERIFY PASS every boot |
-| `passthrough` | mlcguard `rootfs` with `passthrough=1` | failures (paired-page damage reaches UBI/UBIFS) |
-| `direct` | raw MLC simmlc | `ubi: refuse attaching mtd0 - MLC NAND is not supported` |
-| `slcemu` | simmlc `slc_mode=1`: SLC NAND using lower pages only | VERIFY PASS every boot (rig baseline) |
-| `slcpart` | simmlc as kernel `MTD_SLC_ON_MLC_EMULATION` partition | fails after the first cut, see "Findings" |
+First match wins:
 
-## What one boot does
+1. `MLCGUARD_SRC=/path/to/mlcguard make` uses that directory.
+2. A checkout at `../mlcguard`, next to this repository, is used as it is.
+   This is the layout of the umbrella repository `cubietruck-nand`.
+3. Otherwise the pinned commit (`MLCGUARD_COMMIT` in `config.sh`) is fetched
+   from GitHub into `dl/`, and the checked-out commit id is verified.
 
-1. `insmod` Debian modules (virtio_mmio, virtio_blk, crc16, zlib_deflate,
-   deflate, zstd, ubi, ubifs), then `simmlc disk=/dev/vda`, then `mlcguard
-   lower=simmlc name=rootfs pool_blocks=16 [passthrough=1]` (no `allow_slc`:
-   simmlc is MLC). mlcguard binds asynchronously, so /init polls `/proc/mtd`
-   for `rootfs` (up to 60 s; a timeout on a non-fresh disk is a VERIFY FAIL).
-   `pool_blocks` is a format-time constant: keep `rig.pool` fixed per disk.
-2. First boot only (simmlc reports `fresh=1` because the disk had no header):
-   `ubiformat`, `ubiattach`, `ubimkvol -N rootfs -m`. Later boots never
-   reformat: an attach or mount failure is a `VERIFY FAIL`.
-3. Mount UBIFS, read the whole UBI volume once (`dd if=/dev/ubi0_0`, so UBI
-   scrubs pages that mlcguard still serves from patches; prints
-   `RIG: VOLREAD ok|ERROR`), verify the manifest, print `RIG: VERIFY PASS <commits> ...` or
-   `RIG: VERIFY FAIL ...`, then `MLCGUARD-STATS` / `SIMMLC-STATS` lines
-   (debugfs `mlcguard/*/stats`, `simmlc/simmlc/stats`).
-4. Arm `cut_random=<cutmax>` and loop: write a random-size file (1 B..256 KiB,
-   1/3 compressible), then either atomic replace (`I` record, fsync tmp,
-   rename, fsync dir) or in-place rewrite (`W` record, truncate+write,
-   fsync); append `C <path> <sha256>` to `MANIFEST` and fsync it; print
-   `COMMIT ...`.
+The sources are only read. Each build works on a copy under `build/`, and
+`out/logs/mlcguard-origin.txt` records what was built. After changing
+`mlcguard`, run `make build`.
 
-Verification rules: a committed path must have its last committed sha256, or
-the sha of an atomic replace issued later (old-or-new), or, after an
-unfinished in-place rewrite, any content but "missing". The host additionally
-checks that the number of `C` records never drops below
-`previous VERIFY count + COMMIT lines printed in the previous boot`.
+## Reading the results
 
-The campaign stops at the first `VERIFY FAIL`, `SIMMLC RULE VIOLATION`,
-setup failure, kernel panic, or timeout (`-k` keeps going). Per-boot logs
-are `runs/<dir>/boot-NNN.log`, one line per boot in `summary.tsv` (incl.
-mlcguard `patches_created/patches_live` after verify; about one patch per boot
-is expected after a cut and is harmless). Exit code:
-0 = all passed, 1 = failure, 2 = setup problem (e.g. QEMU missing).
+Each campaign writes to `runs/<name>/`:
 
-Kernel args: `rig.seed rig.cutmax rig.cutkind rig.nocut=1 rig.blocks rig.files
-rig.maxsize rig.iter rig.pool (mlcguard pool_blocks, default 16; mlcguard's own
-default 128 would consume the whole 128-block simmlc) rig.guardargs=a=1,b=2
-rig.trace=1 rig.shell=1`.
+- `summary.tsv`: one line per boot.
+- `boot-NNN.log`: the complete console log of that boot.
+- `disk.img`: the simulated flash, for a post-mortem or to continue with `-r`.
 
-## simmlc (test-only module, drives no hardware)
+```
+boot  status  verify  commits  cut_op  cut_damage                                          guard_patches  secs
+1     CUT     0       41       2220    lower page program block 60 page 107 -> damaged page 107       0/0  9
+2     CUT     41      31       1317    upper page program block 66 page 60 -> damaged pages 60 (target) and 57 (partner lower)  1/0  8
+```
 
-* `MTD_MLCNANDFLASH`, writesize 8192, 256 pages/block, `blocks=` (128 = 256 MiB),
-  oobsize 128 with an AUTO layout of 32 free bytes at offset 2;
-  `_read_oob/_write_oob/_erase/_block_isbad/_block_markbad`; also registers
-  the pairing via `mtd_set_pairing_scheme()`.
-* **Assumed pairing (dist3)**: lower = 0 and odd pages except the last;
-  upper = even pages >= 2 plus the last; partner(2)=0, partner(255)=253,
-  partner(n)=n-3. Checked by a self-test at load. Note that the kernel's own
-  `dist3_pairing_scheme` treats the last page differently (get_info calls
-  it lower). The real Cubietruck chip's pairing is still an assumption.
-* **Rules**: strictly ascending programs within a block, each page once per
-  erase; no programs after an interrupted erase until re-erased; no programs
-  into bad blocks. Violations print `SIMMLC RULE VIOLATION` plus a stack dump.
-* **Damage model** at the cut op: upper-page program damages the target and its
-  partner lower page; lower-page program damages the target; erase leaves
-  each page randomly erased or damaged (`erase_damage_pct=50`) and flags the
-  block as needing re-erase. Damaged pages read back as garbage with
-  `-EBADMSG` until erased. Then the store is synced and `emergency_restart()`
-  is called (PSCI reset; QEMU exits because of `-no-reboot`).
-* **Cut arming**: `/sys/module/simmlc/parameters/cut_after=N` (cut at the N-th
-  program/erase op from now) or `cut_random=M` (seeded random N in [1, M]);
-  `cut_kind=` mask selects which ops count (1 lower-page program, 2 upper-page
-  program, 4 erase; default 7). Erases are rare (about 1 per 100+ programs),
-  so use e.g. `-c 20 -- rig.cutkind=4` to aim cuts at erases.
-  `seed=` makes campaigns reproducible (`boot i` uses `seed*1000+i`).
-* **Persistence**: header, per-block table, per-page state bytes, OOB and data
-  areas on `/dev/vda` (`disk=`), via `filp_open` + `kernel_read/kernel_write`
-  in the block device's page cache and `vfs_fsync()` after every program,
-  erase and markbad. QEMU uses `cache=unsafe`, so guest flushes are cheap
-  while all completed writes still reach the host file (it is not crashed).
-* debugfs `simmlc/<name>/stats`: ops, programs, erases, ECC failures,
-  violations, cut state, damaged pages, bad blocks, max erase count.
+| Column | Meaning |
+|---|---|
+| `status` | `CUT`: verified, then ended by the power cut (the normal case). `CLEAN`: workload ended without a cut. `VERIFY-FAIL`, `VIOLATION`, `SETUP-FAIL`, `PANIC`, `TIMEOUT`, `UNKNOWN`: failures. |
+| `verify` | commit records found and verified at the start of this boot; `-` if verification did not pass |
+| `commits` | operations committed by this boot before the cut |
+| `cut_op`, `cut_damage` | the flash operation the cut landed on, and the pages `simmlc` destroyed |
+| `guard_patches` | `mlcguard` statistics after verification: patches created / patches still live. A patch is a page served from its backup copy; one per boot after a cut is normal. |
 
-## What this tests, and what it does not
+Boot 2 above is the interesting case: the cut hit an upper page, so page 57,
+written earlier, was destroyed as well. Boot 3 then has to verify with 72
+commits intact. An upper-page cut followed by a passing boot is one proof of
+the protection; the campaigns collect a few hundred of them.
 
-Tested: the real Debian 6.12 UBI/UBIFS/MTD code paths and the mlcguard
-module, unclean-shutdown recovery on every boot, fsync durability as seen
-by applications, paired-page loss on interrupted upper-page programs,
-interrupted erases, and NAND programming-order rules.
+[results/RESULTS.md](results/RESULTS.md) has the table of all campaigns run
+so far, with the per-boot summaries next to it.
 
-Not tested / simplified:
-* Cuts happen only at op boundaries; every earlier op is fully durable (no
-  write cache, no reordering). Damage is all-or-nothing per page: no
-  "weak but readable" pages, no bitflips (`-EUCLEAN` never returned), no
-  read disturb, retention loss or factory bad blocks.
-* Only the partner lower page is hit by an upper-page cut; real chips can
-  behave worse. The pairing scheme is the assumed dist3 one above.
-* The sunxi NAND controller driver, its ECC and its OOB layout are not
-  involved; CPU is a single cortex-a15 (`-M virt`), not the A20.
-* Workload is one writer; no concurrent readers at the moment of the cut.
+## The damage model and its limits
 
-## Compiler note
+`simmlc` models a 2-bit MLC NAND with 8 KiB pages and 256 pages per block.
+Within a block, page 0 and the odd pages are lower pages; the even pages from
+2 on, and the last page, are upper pages. The partner of upper page *n* is
+lower page *n* - 3 (page 0 for page 2).
 
-Debian built the kernel with gcc-14; this host has `arm-linux-gnueabihf-gcc`
-15.2. For these modules that is harmless: `CONFIG_GCC_PLUGINS` is off, the
-per-task stack protector uses the TLS mode (no plugin), no RANDSTRUCT/LTO/CFI,
-vermagic does not encode the compiler, and modversion CRCs come from
-`genksyms` on preprocessed source (verified equal to `Module.symvers` and to
-the stock modules). Debian's Makefile sets `DEBIAN_KERNEL_NO_CC_VERSION_CHECK`,
-so there is no mismatch warning. Modules are unsigned: the kernel logs
-"module verification failed" and taints (O, E); `MODULE_SIG_FORCE` is off.
+When the armed countdown expires on a flash operation, that operation is not
+carried out. Instead:
 
-## Results (2026-12-10, QEMU 10.2.1, mlcguard sources as in `out/logs/mlcguard-src.sha256`)
+| Cut during | Effect |
+|---|---|
+| upper-page program | target page **and its partner lower page** become unreadable |
+| lower-page program | target page becomes unreadable |
+| block erase | each page of the block ends up erased or unreadable, at random; the block must be erased again |
 
-| run dir (`runs/`) | mode | boots | result |
-|---|---|---|---|
-| `once` | direct | 1 | `ubi: refuse attaching mtd0 - MLC NAND is not supported` (expected) |
-| `slcemu-20` | slcemu | 20 | 20/20 VERIFY PASS, 20 cuts (lower-page programs) |
-| `slcpart-3` | slcpart | 2 | boot 2 VERIFY FAIL (mount), see below |
-| `guard-20` | guard (before the async-bind wait / volume read) | 20 | 20/20 VERIFY PASS, 9 upper-page cuts |
-| `guard-20-final` | guard | 20 | 20/20 VERIFY PASS, 4 upper-page cuts, 0 rule violations, patches 1/0 per boot |
-| `guard-erasecut-10` | guard, `rig.cutkind=4 -c 15` | 10 | 10/10 VERIFY PASS, all 10 cuts on erases (6 pool, 4 data blocks) |
-| `passthrough-20` | passthrough | 5 | boots 1-4 PASS; boot 4 cut an upper page (block 72 page 134, partner 131); boot 5 VERIFY FAIL: UBIFS `corruption -3`, `LEB 18 scanning failed`, mount fails |
+An unreadable page returns garbage and `-EBADMSG` (uncorrectable ECC error)
+until its block is erased. `simmlc` also enforces the NAND programming rules
+and reports a violation if pages of a block are not programmed in ascending
+order, if a page is programmed twice, or if a half-erased block is used.
 
-## Findings so far
+What the model does not cover:
 
-* `direct`: UBI refuses the raw MLC device, as expected.
-* `passthrough`: the first interrupted upper-page program destroys an
-  already-fsync'ed lower page and UBIFS can no longer mount: the control
-  shows the failure that mlcguard is meant to prevent.
-* `guard`: no failure and no programming-order violation in 50 boots /
-  50 cuts (13 on upper pages, 10 on erases).
-* `slcpart`: the kernel's `MTD_SLC_ON_MLC_EMULATION` path
-  (`mtd_io_emulated_slc()`) stops at the first `-EBADMSG` page and returns a
-  short `retlen`. That triggers `WARN mtdcore.c:1533`; UBI converts the
-  error to `-EIO`, and UBIFS recovery fails to mount after one interrupted
-  lower-page program. So an "slc-mode" partition is not a safe alternative
-  for UBIFS power-cut recovery on 6.12.
-* `slcemu` (ideal SLC): all boots pass, which validates the rig, the
-  workload and the verifier against false failures.
+- **Cuts fall between operations.** Everything before the cut operation is
+  fully on flash, and the cut operation is fully lost. A real cut can also
+  leave a page partly programmed.
+- **No weak-but-readable pages.** A page is either intact or uncorrectable.
+  On a real chip an interrupted program can leave a page that reads back
+  correctly today and fails later. There are also no bitflips (`-EUCLEAN`
+  never occurs), no read disturb, no retention loss and no factory bad
+  blocks.
+- **The pairing is assumed.** Distance-3 pairing is typical for this class of
+  chip but has not been confirmed on the real device, and a real chip may
+  damage more than the one partner page.
+- **No NAND controller.** The controller driver, its ECC and its OOB layout
+  are not part of the test. The CPU is a single emulated Cortex-A15.
+- **One writer.** No concurrent readers or writers at the moment of the cut.
+
+So a passing campaign shows that `mlcguard`, UBI and UBIFS together recover
+from clean paired-page loss at any operation boundary. It does not replace
+power-cut testing on the real board.
+
+## Controls
+
+A test that cannot fail proves nothing, so the rig comes with three controls.
+
+**Passthrough: the failure the protection prevents.**
+
+```
+make control N=20
+```
+
+This runs the identical campaign with `mlcguard passthrough=1`, which
+forwards all operations unprotected. It fails at the first boot after an
+upper-page cut destroyed a lower page that UBIFS needed, typically with
+`UBIFS error ... corruption` and a failed mount. `make control` succeeds only
+if that `VERIFY-FAIL` happens. With about one cut in three landing on an
+upper page, 20 boots are enough.
+
+**Ideal SLC: no false alarms.**
+
+```
+make baseline N=20
+```
+
+Here `simmlc` exports only the lower pages as an SLC device and `mlcguard` is
+not loaded. Power cuts still happen, but paired-page loss cannot. Every boot
+must pass. This validates the workload and the verifier.
+
+**Kernel `slc-mode` partitions: a finding.**
+
+```
+make campaign MODE=slcpart N=5
+```
+
+The kernel has its own way to use MLC NAND safely, the `slc-mode` partition
+flag (`MTD_SLC_ON_MLC_EMULATION`). On 6.12 it does not survive this test:
+after a single cut on a page program the next mount fails. The emulation
+stops reading at the first uncorrectable page and returns a short read; that
+triggers a `WARN` in `mtdcore.c`, UBI turns it into `-EIO`, and UBIFS
+recovery gives up. This campaign is expected to end in `VERIFY-FAIL` at boot
+2 or soon after.
+
+`MODE=direct` shows the starting point: UBI refuses to attach to a raw MLC
+device.
+
+## Pinned inputs
+
+Every input is pinned and verified, so a build today and a build next year
+use the same bytes:
+
+- Debian packages by sha256, listed in [fetch-debs.sh](fetch-debs.sh);
+- `mlcguard` by commit id, in [config.sh](config.sh).
+
+The built modules are checked against the kernel they will be loaded into:
+`tools/modcheck.py` compares the vermagic string and every imported symbol's
+CRC with Debian's `Module.symvers` and with a stock Debian module.
+
+### Updating the pins
+
+The kernel packages come from `debian-security`, whose pool drops old kernel
+versions after a while. `fetch-debs.sh` therefore falls back to
+`snapshot.debian.org`, which keeps every package version permanently, so the
+current pins keep working. To move to a newer kernel:
+
+1. List the candidates with their hashes (the kbuild and common-headers
+   packages are in the `binary-amd64` index, the rest in `binary-armhf`):
+
+   ```
+   curl -s https://deb.debian.org/debian-security/dists/trixie-security/main/binary-armhf/Packages.xz |
+       xz -dc | awk -v RS= '/^Package: linux-(image|headers)-[0-9.]+\+deb13-armmp\n/' |
+       grep -E '^(Package|Version|SHA256):'
+   ```
+
+2. In `config.sh`, set `KABI` (for example `6.12.130+deb13`) and `DEBVER`
+   (the package version, for example `6.12.130-1`).
+3. In `fetch-debs.sh`, replace the sha256 of the four `linux-*` packages, and
+   set `SNAPSHOT` to a date after the new packages were published.
+4. Run `make distclean && make && make campaign && make control`.
+
+All four kernel packages must have the same version: the modules are built
+against the headers and loaded into the image, and `build-kdir.sh` and
+`tools/modcheck.py` stop the build if they do not match. The other four
+packages (busybox, mtd-utils, libc6, coreutils) only provide user-space tools
+for the initramfs and can be updated independently in the same table. To test
+another `mlcguard` commit, set `MLCGUARD_COMMIT` to its full id.
+
+### Compiler
+
+Debian built this kernel with gcc 14, and the modules here are built with
+whatever `arm-linux-gnueabihf-gcc` the host has (gcc 15 in the recorded
+runs). That is safe for this kernel configuration: it uses no GCC plugins, no
+structure randomization, no LTO and no CFI, the vermagic string does not
+include the compiler, and the symbol CRCs are computed from the preprocessed
+source. `tools/modcheck.py` verifies the result. The modules are unsigned;
+the kernel logs that and loads them, because signature enforcement is off.
+
+## License
+
+GPL-2.0-or-later, see [LICENSE](LICENSE). The Debian packages downloaded at
+build time carry their own licenses and are not part of this repository.
