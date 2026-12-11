@@ -246,7 +246,7 @@ must pass. This validates the workload and the verifier.
 **Kernel `slc-mode` partitions: a finding.**
 
 ```
-make campaign MODE=slcpart N=5
+./run-campaign.sh -m slcpart -n 5 -x
 ```
 
 The kernel has its own way to use MLC NAND safely, the `slc-mode` partition
@@ -254,8 +254,8 @@ flag (`MTD_SLC_ON_MLC_EMULATION`). On 6.12 it does not survive this test:
 after a single cut on a page program the next mount fails. The emulation
 stops reading at the first uncorrectable page and returns a short read; that
 triggers a `WARN` in `mtdcore.c`, UBI turns it into `-EIO`, and UBIFS
-recovery gives up. This campaign is expected to end in `VERIFY-FAIL` at boot
-2 or soon after.
+recovery gives up. The campaign ends in `VERIFY-FAIL` at the boot after the
+first cut; `-x` makes that expected outcome the exit code 0.
 
 `MODE=direct` shows the starting point: UBI refuses to attach to a raw MLC
 device.

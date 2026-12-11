@@ -19,6 +19,7 @@ verifies again.
 | passthrough-20-v3 (control after the rig cleanup, seed 21) | 5 | 1 | 3 | 0 | **1** | 76 |
 | slcemu-20 (ideal SLC mode, rig sanity check) | 20 | 0 | 20 | 0 | 0 | 786 |
 | slcpart-3 (kernel slc-mode partitions) | 2 | 0 | 1 | 0 | **1** | 0 |
+| slcpart-5-v3 (kernel slc-mode partitions, after the rig cleanup, seed 2) | 2 | 0 | 1 | 0 | **1** | 0 |
 
 - **guard-500:** 500 consecutive boots on one simulated flash, 0 verify failures,
   0 NAND programming-order violations. Runtime 6971 s. It ran the
