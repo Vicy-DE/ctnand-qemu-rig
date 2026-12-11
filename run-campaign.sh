@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # Power-cut campaign: N consecutive QEMU boots on one persistent simulated NAND.
 # Each boot verifies the data committed by earlier boots, then runs a workload
 # until simmlc injects a power cut (emergency_restart -> QEMU exits, -no-reboot).
@@ -13,13 +15,23 @@
 #   -o DIR      output dir (default runs/<mode>-<timestamp>)
 #   -r          reuse DIR/disk.img if it exists (continue a campaign)
 #   -k          keep going after failures (default: stop at the first one)
+#   -x          control run: a VERIFY-FAIL is the expected outcome. Exit 0 if
+#               one occurred, 1 if every boot passed (the harness has no teeth)
+#               or if the campaign broke in any other way
 #   -D          dry run: check inputs, create the disk, print the first QEMU command
+#   -h          this help
+# Extra kernel args are the rig.* options listed at the top of initramfs/init.
+#
+# Output in DIR: disk.img (the simulated NAND), boot-NNN.log, summary.tsv.
+# A boot is a failure if its log shows a simmlc rule violation, a VERIFY FAIL,
+# a setup failure, a timeout, a kernel panic or no rig marker at all, or if the
+# manifest lost records that the previous boot reported as committed.
 # Exit: 0 all boots passed, 1 failure found, 2 setup problem (e.g. QEMU missing).
 set -euo pipefail
 . "$(dirname "$0")/config.sh"
 
-BOOTS=20 MODE=guard SEED=1 CUTMAX=1500 BLOCKS=128 TMO=600 ODIR= REUSE=0 KEEP=0 DRY=0
-while getopts "n:m:s:c:b:t:o:rkDh" o; do
+BOOTS=20 MODE=guard SEED=1 CUTMAX=1500 BLOCKS=128 TMO=600 ODIR= REUSE=0 KEEP=0 DRY=0 EXPECT_FAIL=0
+while getopts "n:m:s:c:b:t:o:rkxDh-:" o; do
 	case $o in
 	n) BOOTS=$OPTARG ;;
 	m) MODE=$OPTARG ;;
@@ -30,17 +42,28 @@ while getopts "n:m:s:c:b:t:o:rkDh" o; do
 	o) ODIR=$OPTARG ;;
 	r) REUSE=1 ;;
 	k) KEEP=1 ;;
+	x) EXPECT_FAIL=1 ;;
 	D) DRY=1 ;;
-	*) sed -n '2,19p' "$0"; exit 2 ;;
+	h) usage; exit 0 ;;
+	-) [ "$OPTARG" = help ] && { usage; exit 0; }; usage >&2; exit 2 ;;
+	*) usage >&2; exit 2 ;;
 	esac
 done
 shift $((OPTIND - 1))
-[ "${1:-}" = -- ] && shift
 EXTRA="$*"
+
+for v in BOOTS SEED CUTMAX BLOCKS TMO; do
+	is_uint "${!v}" || { echo "ERROR: $v must be a number, got '${!v}'" >&2; exit 2; }
+done
+[ "$BOOTS" -ge 1 ] || { echo "ERROR: -n needs at least 1 boot" >&2; exit 2; }
+case $MODE in
+guard | passthrough | direct | slcemu | slcpart) ;;
+*) echo "ERROR: unknown mode '$MODE'" >&2; exit 2 ;;
+esac
 
 need_images || exit 2
 [ "$DRY" = 1 ] || need_qemu || exit 2
-ODIR=${ODIR:-$QDIR/runs/$MODE-$(date +%Y%m%d-%H%M%S)}
+ODIR=${ODIR:-$RUNS/$MODE-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$ODIR"
 DISK=$ODIR/disk.img
 SUM=$ODIR/summary.tsv
@@ -67,8 +90,10 @@ if [ "$DRY" = 1 ]; then
 fi
 
 echo "campaign: $BOOTS boots, mode=$MODE seed=$SEED cutmax=$CUTMAX blocks=$BLOCKS -> $ODIR"
+cat "$OUT/logs/mlcguard-origin.txt" 2>/dev/null || true
 prev_verified=-1 prev_commits=0 failed=0
-n_pass=0 n_cut=0 n_clean=0 n_fail=0
+n_pass=0 n_cut=0 n_clean=0 n_fail=0 n_verify_fail=0
+t_start=$(date +%s)
 for i in $(seq 1 "$BOOTS"); do
 	log=$(printf '%s/boot-%03d.log' "$ODIR" "$i")
 	qemu_argv "$DISK" "$(append_for "$i")"
@@ -129,6 +154,7 @@ for i in $(seq 1 "$BOOTS"); do
 	DIRECT) break ;;
 	*)
 		n_fail=$((n_fail + 1)) failed=1
+		[ "$status" = VERIFY-FAIL ] && n_verify_fail=$((n_verify_fail + 1))
 		[ "$KEEP" = 1 ] || break
 		;;
 	esac
@@ -146,8 +172,15 @@ echo "VERIFY PASS:    $n_pass"
 echo "power cuts:     $n_cut"
 echo "clean ends:     $n_clean"
 echo "failures:       $n_fail"
-last=$(ls "$ODIR"/boot-*.log 2>/dev/null | tail -n 1)
-if [ -n "$last" ]; then
-	grep -a -E '^(SIMMLC|MLCGUARD)-STATS ' "$last" | tail -n 40 || true
+echo "wall time:      $(($(date +%s) - t_start)) s"
+grep -a -E '^(SIMMLC|MLCGUARD)-STATS ' "$log" | tail -n 40 || true
+
+if [ "$EXPECT_FAIL" = 1 ]; then
+	if [ "$n_verify_fail" -gt 0 ]; then
+		echo "control: VERIFY-FAIL occurred, as expected for this mode"
+		exit 0
+	fi
+	echo "control: NO verify failure - the unprotected control should have failed" >&2
+	exit 1
 fi
 exit $failed

@@ -1,41 +1,75 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * simmlc - TEST-ONLY MTD device emulating an MLC NAND with paired pages and
- * power-cut damage, persisted on a block device (virtio disk in QEMU).
+ * simmlc - TEST-ONLY MTD device that simulates an MLC NAND with paired pages
+ * and power-cut damage, persisted on a block device (a virtio disk in QEMU).
  *
- * It drives no hardware. It only opens a block device file (param "disk"),
- * so that the simulated flash content survives QEMU restarts.
+ * It drives no hardware. It only opens a block device (parameter "disk"), so
+ * that the simulated flash content survives a restart of the virtual machine.
  *
- * Geometry (defaults): writesize 8192, 256 pages/block, oobsize 128 with an
- * AUTO-layout free region of 32 bytes (bytes 2..33), block count = "blocks".
+ * Geometry (defaults): writesize 8192, 256 pages per block, oobsize 128 with
+ * an AUTO-layout free region of 32 bytes (bytes 2..33); the block count is
+ * the "blocks" parameter.
  *
- * Pairing ("dist3"), per block of ppb pages:
- *   lower pages: 0 and odd pages except ppb-1
- *   upper pages: even pages >= 2, plus ppb-1
- *   partner(2) = 0, partner(ppb-1) = ppb-3, partner(n) = n-3 otherwise.
+ * Paired pages
+ * ------------
+ * An MLC cell stores two bits, and the two bits belong to two different
+ * pages: a "lower" page, programmed first, and an "upper" page, programmed
+ * later into the same cells. Programming the upper page moves charge in cells
+ * that already hold the lower page. If power fails in the middle of that, the
+ * cells are left in an undefined state and the lower page - data that was
+ * written, and possibly fsync'ed, long before - is lost together with the
+ * upper page.
  *
- * Rules checked (violations log "SIMMLC RULE VIOLATION" + stack):
- *   - pages in a block are programmed in strictly ascending order, each once
- *     per erase cycle
- *   - a block whose erase was interrupted must be erased again before use
- *   - no programs into blocks marked bad
+ * The pairing simulated here ("distance 3"), per block of ppb pages:
+ *   lower pages: 0 and all odd pages except ppb-1
+ *   upper pages: all even pages >= 2, and ppb-1
+ *   partner(2) = 0, partner(ppb-1) = ppb-3, partner(n) = n-3 otherwise
  *
- * Power cut: the "cut_after" / "cut_random" params arm a countdown over
- * program (per page) and erase (per block) operations. When it expires the
- * operation in flight is replaced by the damage model:
- *   upper-page program -> target and its partner lower page DAMAGED
- *   lower-page program -> target DAMAGED
- *   erase              -> each page randomly ERASED or DAMAGED (erase_damage_pct)
- * the backing store is synced and emergency_restart() is called. Reads of a
- * DAMAGED page return -EBADMSG (uncorrectable ECC) until the block is erased.
+ *   page     0  1  2  3  4  5  6  ...  ppb-3  ppb-2  ppb-1
+ *   role     L  L  U  L  U  L  U  ...    L      U      U
+ *   partner  -  -  0  -  1  -  3  ...    -    ppb-5  ppb-3
  *
- * Backing store layout (native endian, armhf only):
+ * Damage model
+ * ------------
+ * The "cut_after" / "cut_random" parameters arm a countdown over program
+ * operations (one per page) and erase operations (one per block). The
+ * operation on which the countdown expires is not carried out; instead:
+ *
+ *   upper-page program -> the target page AND its partner lower page become
+ *                         DAMAGED (the paired-page loss described above)
+ *   lower-page program -> the target page becomes DAMAGED
+ *   block erase        -> every page of the block becomes ERASED or DAMAGED at
+ *                         random (erase_damage_pct), and the block must be
+ *                         erased again before it may be programmed
+ *
+ * Then the backing store is synced and emergency_restart() is called: for the
+ * guest this is the power cut. A DAMAGED page reads back as garbage with
+ * -EBADMSG (uncorrectable ECC error) until its block is erased.
+ *
+ * Limits of the model:
+ *   - A cut falls between two flash operations: everything before the cut
+ *     operation is fully durable, the cut operation itself is fully lost.
+ *   - A page is either intact or uncorrectable. There are no weak-but-readable
+ *     pages, no bitflips (-EUCLEAN is never returned), no read disturb and no
+ *     retention loss.
+ *   - An interrupted upper-page program damages exactly its partner lower
+ *     page. The pairing above is an assumption about the real chip.
+ *
+ * Rules checked on every program (a violation logs "SIMMLC RULE VIOLATION"
+ * plus a stack trace, and is counted):
+ *   - pages of a block are programmed in strictly ascending order, each at
+ *     most once per erase cycle
+ *   - a block whose erase was interrupted is erased again before use
+ *   - nothing is programmed into a block that is marked bad
+ *
+ * Backing store layout (native endian, 32-bit ARM only):
  *   0          header (struct sm_hdr), 4 KiB
  *   4 KiB      block table (struct sm_blk per block)
- *   aligned    page state table (1 byte per page)
+ *   aligned    page state table (1 byte per page, enum sm_page_state)
  *   aligned    OOB area (oobsize bytes per page)
  *   1 MiB al.  data area (writesize bytes per page)
- * Every program / erase / markbad is written through and vfs_fsync()ed.
+ * Every program, erase and markbad is written through and vfs_fsync()ed
+ * before it returns, so the store never lags behind what the MTD user saw.
  *
  * Rig-plumbing variants (not for testing mlcguard):
  *   slc_mode=1  export "<name>-slc", type NANDFLASH, using only the lower page
@@ -66,14 +100,21 @@
 
 #define SM_MAGIC	"SIMMLC01"
 #define SM_VERSION	2
-#define SM_NONE		0xffff
+#define SM_NONE		0xffff	/* sm_blk.last_prog: nothing programmed yet */
 
+/* Operation kinds, as bits of the "cut_kind" mask. */
+#define SM_OP_LOWER	1	/* program of a lower page */
+#define SM_OP_UPPER	2	/* program of an upper page */
+#define SM_OP_ERASE	4	/* erase of a block */
+
+/* State of one physical page (one byte per page in the backing store). */
 enum sm_page_state {
 	PS_PROGRAMMED	= 0x01,
 	PS_DAMAGED	= 0x02,
 	PS_ERASED	= 0xff,
 };
 
+/* Header of the backing store. */
 struct sm_hdr {
 	char magic[8];
 	u32 version;
@@ -85,6 +126,7 @@ struct sm_hdr {
 	u32 slc_mode;		/* store was created with slc_mode=1 */
 };
 
+/* Per-block entry of the backing store's block table. */
 struct sm_blk {
 	u8 bad;
 	u8 needs_erase;		/* last erase was interrupted */
@@ -183,6 +225,7 @@ static struct {
 	u64 ops, programs, erases, page_reads, ebadmsg_pages, violations;
 } sm;
 
+/* xorshift32: seeded, so that a campaign is reproducible from its seed. */
 static u32 sm_rand(void)
 {
 	u32 x = sm.prng;
@@ -196,11 +239,13 @@ static u32 sm_rand(void)
 
 /* ---- pairing ------------------------------------------------------------ */
 
+/* Is page @pg (index within its block) an upper page? */
 static bool sm_is_upper(u32 pg)
 {
 	return pg == ppb - 1 || (pg >= 2 && !(pg & 1));
 }
 
+/* The lower page that shares its cells with upper page @pg. */
 static u32 sm_partner(u32 pg)
 {
 	if (pg == 2)
@@ -221,6 +266,10 @@ static u64 sm_phys(u64 lpage)
 	return (u64)b * ppb + (lp ? 2 * lp - 1 : 0);
 }
 
+/*
+ * The same pairing in the form the MTD core wants (mtd_pairing_scheme):
+ * group 0 = lower pages, group 1 = upper pages, "pair" numbers the cell sets.
+ */
 static int sm_pair_get_info(struct mtd_info *mtd, int wunit,
 			    struct mtd_pairing_info *info)
 {
@@ -263,6 +312,7 @@ static const struct mtd_pairing_scheme sm_pairing = {
 	.get_wunit = sm_pair_get_wunit,
 };
 
+/* Load-time check that the two descriptions of the pairing agree. */
 static int sm_pairing_selftest(void)
 {
 	struct mtd_pairing_info info, lo;
@@ -271,7 +321,7 @@ static int sm_pairing_selftest(void)
 	for (pg = 0; pg < ppb; pg++) {
 		if (sm_pair_get_info(NULL, pg, &info) ||
 		    sm_pair_get_wunit(NULL, &info) != pg ||
-		    (info.group == 1) != sm_is_upper(pg))
+		    info.group != (int)sm_is_upper(pg))
 			goto bad;
 		if (info.group == 0) {
 			nlower++;
@@ -389,6 +439,7 @@ static loff_t sm_oob_pos(u64 page)
 
 /* ---- rules, cut, damage ------------------------------------------------- */
 
+/* Report a broken NAND programming rule. Called with sm_lock held. */
 static __printf(1, 2) void sm_violation(const char *fmt, ...)
 {
 	struct va_format vaf;
@@ -405,6 +456,7 @@ static __printf(1, 2) void sm_violation(const char *fmt, ...)
 		dump_stack();
 }
 
+/* Arm the power cut at the @n-th counted operation from now (0 = disarm). */
 static void sm_arm(u32 n, const char *how)
 {
 	sm.cut_left = n;
@@ -416,11 +468,11 @@ static void sm_arm(u32 n, const char *how)
 		pr_info("power cut disarmed\n");
 }
 
-#define SM_OP_LOWER	1
-#define SM_OP_UPPER	2
-#define SM_OP_ERASE	4
-
-/* Called once per program/erase op, with sm_lock held. */
+/*
+ * Account one program or erase operation and tell whether the armed power cut
+ * falls on it. Operations whose kind is masked out by "cut_kind" are counted
+ * in the statistics but do not advance the countdown. Called with sm_lock held.
+ */
 static bool sm_cut_due(unsigned int kind)
 {
 	sm.ops++;
@@ -430,6 +482,7 @@ static bool sm_cut_due(unsigned int kind)
 	return --sm.cut_left == 0;
 }
 
+/* The power cut itself: persist what the damage model wrote, then reset. */
 static void __noreturn sm_power_cut(void)
 {
 	sm.hdr.cuts++;
@@ -442,6 +495,12 @@ static void __noreturn sm_power_cut(void)
 	panic("simmlc: emergency_restart() returned");
 }
 
+/*
+ * Power cut during the program of page @pg of block @b. Nothing of the new
+ * data is stored: the target page becomes DAMAGED, and for an upper page so
+ * does its partner lower page, which was programmed (and possibly fsync'ed by
+ * the file system) earlier. This second loss is what mlcguard has to repair.
+ */
 static void __noreturn sm_cut_program(u32 b, u32 pg)
 {
 	u64 page = (u64)b * ppb + pg;
@@ -466,6 +525,11 @@ static void __noreturn sm_cut_program(u32 b, u32 pg)
 	sm_power_cut();
 }
 
+/*
+ * Power cut during the erase of block @b: each page ends up ERASED or DAMAGED
+ * (seeded PRNG, erase_damage_pct), and the block is flagged so that
+ * programming it without a new, complete erase is reported as a violation.
+ */
 static void __noreturn sm_cut_erase(u32 b)
 {
 	u64 first = (u64)b * ppb;
@@ -489,6 +553,7 @@ static void __noreturn sm_cut_erase(u32 b)
 
 /* ---- MTD ops ------------------------------------------------------------ */
 
+/* Content of a DAMAGED page: reproducible pseudo-random bytes. */
 static void sm_fill_garbage(u8 *buf, size_t len, u64 page)
 {
 	u32 x = (u32)page * 2654435761u + 0x9e3779b9u;
@@ -576,8 +641,12 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 	return failed ? -EBADMSG : 0;
 }
 
-/* Program one page. @data may be NULL (OOB-only program), @oob is the full
- * raw oobsize area. Called with sm_lock held. */
+/*
+ * Program one physical page. @data may be NULL (OOB-only program), @oob is
+ * the full raw oobsize area. Checks the programming rules, then either
+ * injects the armed power cut or stores the page durably.
+ * Called with sm_lock held.
+ */
 static int sm_program(u64 page, const u8 *data, const u8 *oob)
 {
 	u32 pg, b = div_u64_rem(page, ppb, &pg);
@@ -611,8 +680,10 @@ static int sm_program(u64 page, const u8 *data, const u8 *oob)
 	ret = sm_pwrite(oob, oobsize, sm_oob_pos(page));
 	if (ret)
 		return ret;
-	/* An OOB-only program leaves the data area 0xff; remember that by
-	 * writing it, so later reads see the right content. */
+	/*
+	 * An OOB-only program leaves the data area 0xff; remember that by
+	 * writing it, so later reads see the right content.
+	 */
 	if (!data) {
 		u8 *ff = kmalloc(writesize, GFP_NOIO);
 
@@ -668,7 +739,8 @@ static int sm_write_oob(struct mtd_info *mtd, loff_t to,
 		if (ol)
 			memcpy(sm.oobbuf + oobbase + ooboffs,
 			       ops->oobbuf + ops->oobretlen, ol);
-		ret = sm_program(sm_phys(page), dl ? ops->datbuf + ops->retlen : NULL,
+		ret = sm_program(sm_phys(page),
+				 dl ? ops->datbuf + ops->retlen : NULL,
 				 sm.oobbuf);
 		if (ret)
 			break;
@@ -826,7 +898,8 @@ static int sm_stats_show(struct seq_file *s, void *unused)
 	seq_printf(s, "ops %llu\nprograms %llu\nerases %llu\npage_reads %llu\nebadmsg_pages %llu\nviolations %llu\n",
 		   sm.ops, sm.programs, sm.erases, sm.page_reads,
 		   sm.ebadmsg_pages, sm.violations);
-	seq_printf(s, "cut_armed %u\ncut_left %u\ncut_kind %u\n", sm.cut_armed, sm.cut_left, cut_kind);
+	seq_printf(s, "cut_armed %u\ncut_left %u\ncut_kind %u\n",
+		   sm.cut_armed, sm.cut_left, cut_kind);
 	seq_printf(s, "pages_programmed %llu\npages_damaged %llu\nblocks_bad %u\nblocks_needs_erase %u\nmax_erase_count %u\n",
 		   programmed, damaged, bad, needs_erase, max_ec);
 	mutex_unlock(&sm_lock);
@@ -1059,4 +1132,4 @@ module_exit(simmlc_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("TEST ONLY: persistent MLC NAND simulator with power-cut injection");
-MODULE_AUTHOR("ctnand test rig");
+MODULE_AUTHOR("Vicy-DE");

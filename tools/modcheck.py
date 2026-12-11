@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Offline 'modinfo'-style ABI check of 32-bit ARM kernel modules (.ko).
 
 For each module: print vermagic/depends, compare vermagic with a reference

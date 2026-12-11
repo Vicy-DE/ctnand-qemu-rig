@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # One interactive boot of the rig (console on this terminal; Ctrl-A x quits QEMU).
 #
 # Usage: ./run-once.sh [options] [-- extra kernel args]
@@ -11,12 +13,14 @@
 #   -S          drop to a shell at the end of the boot instead of powering off
 #   -b BLOCKS   simmlc blocks (default 128 = 256 MiB)
 #   -t SECS     kill QEMU after SECS (default 0 = no limit)
+#   -h          this help
+# Extra kernel args are the rig.* options listed at the top of initramfs/init.
 # Example: ./run-once.sh -f -m slcemu -N
 set -euo pipefail
 . "$(dirname "$0")/config.sh"
 
-DISK=$QDIR/runs/once/disk.img FRESHDISK=0 MODE=guard SEED=1 CUTMAX=1500 NOCUT=0 SHELLEND=0 BLOCKS=128 TMO=0
-while getopts "d:fm:s:c:NSb:t:h" o; do
+DISK=$RUNS/once/disk.img FRESHDISK=0 MODE=guard SEED=1 CUTMAX=1500 NOCUT=0 SHELLEND=0 BLOCKS=128 TMO=0
+while getopts "d:fm:s:c:NSb:t:h-:" o; do
 	case $o in
 	d) DISK=$OPTARG ;;
 	f) FRESHDISK=1 ;;
@@ -27,11 +31,20 @@ while getopts "d:fm:s:c:NSb:t:h" o; do
 	S) SHELLEND=1 ;;
 	b) BLOCKS=$OPTARG ;;
 	t) TMO=$OPTARG ;;
-	*) sed -n '2,15p' "$0"; exit 1 ;;
+	h) usage; exit 0 ;;
+	-) [ "$OPTARG" = help ] && { usage; exit 0; }; usage >&2; exit 2 ;;
+	*) usage >&2; exit 2 ;;
 	esac
 done
 shift $((OPTIND - 1))
-[ "${1:-}" = -- ] && shift
+
+for v in SEED CUTMAX BLOCKS TMO; do
+	is_uint "${!v}" || { echo "ERROR: $v must be a number, got '${!v}'" >&2; exit 2; }
+done
+case $MODE in
+guard | passthrough | direct | slcemu | slcpart) ;;
+*) echo "ERROR: unknown mode '$MODE'" >&2; exit 2 ;;
+esac
 
 need_qemu
 need_images

@@ -1,24 +1,49 @@
 #!/bin/sh
-# /init of the ctnand QEMU power-cut rig (PID 1, busybox ash, Debian armmp kernel).
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
-# simmlc (persistent MLC NAND sim on /dev/vda) -> mlcguard "rootfs" -> UBI -> UBIFS
-# Each boot: attach + mount, verify the manifest of fsync'ed files, print stats,
-# arm a random power cut in simmlc, then run a write workload until the cut
-# (emergency_restart -> QEMU exits because of -no-reboot).
+# /init of the ctnand QEMU power-cut rig: PID 1 in the guest, run by busybox
+# ash on the Debian armmp kernel. This script is the whole in-guest test.
+#
+# Storage stack it builds:
+#   simmlc (persistent MLC NAND simulator on /dev/vda)
+#     -> mlcguard "rootfs" (module under test) -> UBI -> UBIFS on /mnt
+#
+# Each boot:
+#   1. load the modules, attach UBI, mount UBIFS (first boot: format instead)
+#   2. verify the manifest of everything earlier boots fsync'ed -> VERIFY PASS|FAIL
+#   3. arm a random power cut in simmlc
+#   4. run the write workload until the cut fires (simmlc applies the damage
+#      and calls emergency_restart(); QEMU exits because of -no-reboot)
+#
+# Lines the host (run-campaign.sh) parses:
+#   RIG: VERIFY PASS <commits> ... | RIG: VERIFY FAIL ... | RIG: SETUP FAIL ...
+#   RIG: DIRECT RESULT: ... | RIG: VOLREAD ERROR ... | RIG: BOOT CLEAN-END
+#   COMMIT <boot> <iter> <op> <path> <size> <sha256>
+#   MLCGUARD-STATS <key> <value>, SIMMLC-STATS <key> <value>
 #
 # Kernel command line options (all optional):
-#   CONTROL=passthrough   same run with mlcguard passthrough=1 (unprotected control)
 #   rig.mode=guard|passthrough|direct|slcemu|slcpart
 #       guard        default: UBI on mlcguard (lower=simmlc)
-#       passthrough  = CONTROL=passthrough
+#       passthrough  control: the same with mlcguard passthrough=1 (no protection)
 #       direct       UBI straight on the raw MLC simmlc (expected: UBI refuses MLC)
 #       slcemu       UBI on simmlc slc_mode=1 (lower pages only, type NAND):
 #                    ideal SLC baseline that validates the rig itself, no mlcguard
 #       slcpart      UBI on a kernel MTD_SLC_ON_MLC_EMULATION partition of simmlc
-#   rig.seed=N rig.boot=N rig.cutmax=N rig.nocut=1
-#   rig.cutkind=MASK (ops counted towards the cut: 1 lower prog, 2 upper prog, 4 erase; default 7) rig.blocks=N rig.files=N
-#   rig.maxsize=BYTES rig.iter=N rig.pool=N (mlcguard pool_blocks, default 16)
-#   rig.guardargs=a=1,b=2 rig.trace=1 rig.shell=1
+#   CONTROL=passthrough   same as rig.mode=passthrough
+#   rig.seed=N       seed of the workload and of simmlc's cut position (default 1)
+#   rig.boot=N       boot number, only used in messages
+#   rig.cutmax=N     cut at a random op within the next N counted ops (default 1500)
+#   rig.cutkind=MASK ops counted towards the cut: 1 lower-page program,
+#                    2 upper-page program, 4 erase (default 7 = all)
+#   rig.nocut=1      no power cut: short workload, clean unmount
+#   rig.blocks=N     simmlc erase blocks (default 128)
+#   rig.files=N      number of file slots in the workload (default 32)
+#   rig.maxsize=N    maximum file size in bytes (default 262144)
+#   rig.iter=N       workload iterations (default: until the cut)
+#   rig.pool=N       mlcguard pool_blocks (default 16)
+#   rig.guardargs=a=1,b=2   extra mlcguard module parameters
+#   rig.trace=1      simmlc logs every program and erase
+#   rig.shell=1      interactive shell at the end of the boot
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -26,6 +51,9 @@ export PATH
 /bin/busybox mount -t sysfs sysfs /sys
 /bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
 /bin/busybox --install -s /bin
+# The host boots with "quiet" to keep kernel boot chatter off the slow emulated
+# UART. From here on every kernel message belongs in the boot log again.
+dmesg -n 7
 mount -t debugfs debugfs /sys/kernel/debug
 exec </dev/console >/dev/console 2>&1
 LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf
