@@ -12,3 +12,4 @@ One line per test run, in order. Campaign tables are in [RESULTS.md](RESULTS.md)
 | Passthrough control | `./run-campaign.sh -n 20 -s 21 -m passthrough -x -o runs/passthrough-20-v3` | VERIFY-FAIL at boot 5 after an upper-page cut at boot 4 (expected); per-boot results identical to passthrough-20 |
 | slc-mode partition finding | `make campaign MODE=slcpart N=5 SEED=2` | reproduced: VERIFY-FAIL at boot 2 after one lower-page cut (`WARNING ... mtdcore.c:1533`, UBI `-74`, UBIFS `-5`, mount fails) |
 | Raw MLC | `make campaign MODE=direct N=1` | `ubiattach refused the raw MLC device (expected)` |
+| Ideal-SLC baseline | `make baseline N=10 SEED=4` | 10 boots, 10 VERIFY PASS, 10 cuts, 104 s |
