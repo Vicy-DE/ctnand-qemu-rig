@@ -7,7 +7,7 @@ had `fsync`'ed is still there. Then it does that again, hundreds of times, on
 the same simulated chip.
 
 It exists to test [`mlcguard`](https://github.com/Vicy-DE/mlcguard), a Linux
-MTD driver that makes UBI/UBIFS safe on raw MLC NAND. Current state: 760
+MTD driver that makes UBI/UBIFS safe on raw MLC NAND. Current state: 830
 boots with an injected power cut in guard mode, 0 lost files. The same
 campaign without the protection loses the file system after the first cut
 that hits an upper page. Details: [results/RESULTS.md](results/RESULTS.md).

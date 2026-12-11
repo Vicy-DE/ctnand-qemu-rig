@@ -1,0 +1,21 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	secs	note
+1	CUT	0	42	2132	lower page program block 4 page 249 -> damaged page 249	0/0	10	
+2	CUT	42	49	2003	upper page program block 67 page 222 -> damaged pages 222 (target) and 219 (partner lower)	1/0	11	
+3	CUT	91	8	924	upper page program block 72 page 96 -> damaged pages 96 (target) and 93 (partner lower)	1/0	7	
+4	CUT	99	10	812	lower page program block 74 page 209 -> damaged page 209	1/0	7	
+5	CUT	109	22	1519	lower page program block 4 page 243 -> damaged page 243	1/0	9	
+6	CUT	131	41	1058	lower page program block 7 page 187 -> damaged page 187	1/0	10	
+7	CUT	172	46	2488	upper page program block 96 page 140 -> damaged pages 140 (target) and 137 (partner lower)	1/0	12	
+8	CUT	218	7	749	upper page program block 101 page 26 -> damaged pages 26 (target) and 23 (partner lower)	1/0	7	
+9	CUT	225	47	1887	lower page program block 5 page 233 -> damaged page 233	1/0	12	
+10	CUT	272	40	1608	lower page program block 10 page 45 -> damaged page 45	1/0	10	
+11	CUT	312	17	1622	lower page program block 15 page 55 -> damaged page 55	1/0	9	
+12	CUT	329	57	2051	lower page program block 103 page 179 -> damaged page 179	1/0	13	
+13	CUT	386	41	1939	lower page program block 61 page 167 -> damaged page 167	1/0	11	
+14	CUT	427	28	1341	upper page program block 67 page 22 -> damaged pages 22 (target) and 19 (partner lower)	1/0	9	
+15	CUT	455	9	617	lower page program block 1 page 149 -> damaged page 149	1/0	7	
+16	CUT	464	11	759	lower page program block 3 page 243 -> damaged page 243	1/0	7	
+17	CUT	475	45	1573	lower page program block 82 page 253 -> damaged page 253	1/0	11	
+18	CUT	520	40	1787	upper page program block 91 page 30 -> damaged pages 30 (target) and 27 (partner lower)	1/0	10	
+19	CUT	560	24	988	upper page program block 96 page 66 -> damaged pages 66 (target) and 63 (partner lower)	1/0	9	
+20	CUT	584	1	773	upper page program block 97 page 84 -> damaged pages 84 (target) and 81 (partner lower)	1/0	6	

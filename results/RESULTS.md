@@ -15,6 +15,7 @@ verifies again.
 | **guard-500 (`mlcguard`, seed 7)** | **500** | **155** | **342** | **3** | **0** | **14445** |
 | **guard-200-v2 (cleaned-up `mlcguard`, seed 11)** | **200** | **67** | **132** | **1** | **0** | **5345** |
 | guard-60-v3 (rig cleanup pass, pinned `mlcguard` `dc3a7ab`, seed 21) | 60 | 23 | 37 | 0 | 0 | 1681 |
+| guard-20-fresh (fresh `git clone`, `make`, `make campaign N=20 SEED=11`) | 20 | 8 | 12 | 0 | 0 | 584 |
 | passthrough-20 (control: protection off) | 5 | 1 | 3 | 0 | **1** | 76 |
 | passthrough-20-v3 (control after the rig cleanup, seed 21) | 5 | 1 | 3 | 0 | **1** | 76 |
 | slcemu-20 (ideal SLC mode, rig sanity check) | 20 | 0 | 20 | 0 | 0 | 786 |
@@ -30,6 +31,11 @@ verifies again.
   flash, 0 verify failures, 0 programming-order violations. Runtime 558 s: 9.3 s
   per boot, against 10.5 s for the first 60 boots of guard-200-v2 (boots get
   slower as the manifest grows, so only equal boot counts compare).
+- **guard-20-fresh:** run from a fresh clone in an empty directory, with all
+  inputs downloaded again and `mlcguard` fetched at its pinned commit. Same seed
+  as guard-200-v2, and its 20 boots match the first 20 boots of that campaign
+  line by line (cut position, damaged pages, commit and verify counts). Runtime
+  187 s: 9.4 s per boot, against 10.3 s for the same 20 boots before.
 - **passthrough-20:** without protection, the first upper-page cut made UBIFS
   unmountable at the next boot (`corruption -3`).
 - **passthrough-20-v3:** the control still fails after the cleanup, and it fails
