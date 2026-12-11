@@ -7,6 +7,7 @@
 #
 # Usage: ./fetch-debs.sh [-h]
 #
+# The eight packages are about 76 MB in total, most of it the kernel image.
 # Each package is tried on deb.debian.org first and then on
 # snapshot.debian.org, which keeps every version forever. The second source
 # matters because debian-security drops a kernel version from its pool as
@@ -55,8 +56,13 @@ sha_ok() { # file sha256
 	[ -f "$1" ] && echo "$2  $1" | sha256sum -c --quiet >/dev/null 2>&1
 }
 
+# Progress bar on a terminal, silence in logs; give up on a stalled transfer.
+CURL_PROGRESS=-s
+[ -t 2 ] && CURL_PROGRESS=--progress-bar
+
 download() { # url file
-	curl -sSfL --retry 2 --connect-timeout 30 -o "$2.part" "$1" 2>/dev/null
+	curl -fL "$CURL_PROGRESS" --retry 2 --connect-timeout 30 \
+		--speed-limit 1024 --speed-time 60 -o "$2.part" "$1"
 }
 
 for line in $PKGS; do

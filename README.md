@@ -101,7 +101,7 @@ fakeroot python3`. No root is needed. Nothing is installed on the host, and
 no kernel module is ever loaded on the host: all of that happens inside QEMU.
 
 ```
-make                      # fetch pinned inputs, build modules and initramfs (about 1 minute)
+make                      # fetch pinned inputs (76 MB), build modules and initramfs
 make campaign N=50        # 50 boots with power cuts on mlcguard; must pass every boot
 make control              # the same without protection; succeeds if it FAILS to verify
 make baseline             # the same on ideal SLC, without mlcguard; validates the rig
