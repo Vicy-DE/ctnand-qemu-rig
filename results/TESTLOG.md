@@ -14,3 +14,4 @@ One line per test run, in order. Campaign tables are in [RESULTS.md](RESULTS.md)
 | Raw MLC | `make campaign MODE=direct N=1` | `ubiattach refused the raw MLC device (expected)` |
 | Ideal-SLC baseline | `make baseline N=10 SEED=4` | 10 boots, 10 VERIFY PASS, 10 cuts, 104 s |
 | Fresh clone | `git clone`, `make` (8 min 21 s, download-bound), `make campaign N=20 SEED=11`, `make control N=20 SEED=5` | build: 0 warnings, modcheck OK; campaign: 20 boots, 20 VERIFY PASS, per-boot results identical to the first 20 boots of guard-200-v2; control: VERIFY-FAIL at boot 2 (expected) |
+| Source selection and final build | fresh clone at HEAD: `fetch-mlcguard.sh` with a sibling `../mlcguard`, with `MLCGUARD_SRC`, and pinned; `make build`; `make check`; `make campaign N=3 SEED=3` | all three sources resolve, same source checksum; 0 warnings, modcheck OK; 3 boots, 3 VERIFY PASS, identical to the first smoke campaign |

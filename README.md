@@ -179,7 +179,10 @@ so far, with the per-boot summaries next to it.
 `simmlc` models a 2-bit MLC NAND with 8 KiB pages and 256 pages per block.
 Within a block, page 0 and the odd pages are lower pages; the even pages from
 2 on, and the last page, are upper pages. The partner of upper page *n* is
-lower page *n* - 3 (page 0 for page 2).
+lower page *n* - 3 (page 0 for page 2). `simmlc` registers this pairing with
+the MTD core and checks at load time that both descriptions agree. The
+kernel's own `dist3_pairing_scheme` differs for the last page of a block,
+which it treats as a lower page.
 
 When the armed countdown expires on a flash operation, that operation is not
 carried out. Instead:
