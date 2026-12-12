@@ -28,8 +28,9 @@ reported as safely on flash.
 
 On the Cubietruck's chip the unit of pairing is not a page but a couple of
 pages, the two halves of a word line: an interrupted program of an upper
-couple can take a whole lower couple with it, and the first page of an
-upper couple cannot even be read until its second page is written.
+couple can take a whole lower couple with it (inferred from the shared
+cells, not yet seen with a real power cut), and the first page of an upper
+couple cannot even be read until its second page is written (measured).
 `mlcguard` therefore writes couples (`unit_pages=2`).
 
 UBI and UBIFS assume that a power cut damages only the page being written.
