@@ -1,0 +1,3 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CUT	0	20	885	lower page program block 44 page 10 -> damaged page 10	-	0/0/0	17	
+2	VERIFY-FAIL	-	0	-	-	-	0/0/0	8	mount ubi0:rootfs failed

@@ -28,6 +28,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 |---|---|---|---|---|---|---|---|---|---|---|
 | unit1-eo-nocut-10 (no cuts, seed 1) | guard | 1 | 2 | - | - | - | **1** (boot 2) | - | FAIL | as expected |
 | unit1-eo-30 (seed 33) | guard | 1 | 2 | 1 | 0 | 0 | **1** (boot 2) | - | FAIL | as expected |
+| slcpart-eo-5 (kernel slc-mode partition, seed 2) | slcpart | - | 2 | 0 | 1 | 0 | **1** (boot 2) | - | FAIL | as expected |
 | passthrough-eo-30 (seed 21) | passthrough | 2 | 3 | 1 | 1 | 0 | **1** (boot 3) | - | FAIL | as expected |
 
 - **passthrough-eo-30:** `mlcguard passthrough=1` (no backups) on the measured
@@ -51,6 +52,12 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
   This is the board's failure (data lost without any power cut, pool programming
   upper pages).
 
+- **slcpart-eo-5:** the kernel's `slc-mode` emulation (`MTD_SLC_ON_MLC_EMULATION`)
+  applies to the measured chip as well: `simmlc` registers the `eo` pairing with
+  the MTD core, and the emulation uses its lower pages (0, 1, 2, 3, 6, 7, ...).
+  It fails as on the old model: after one cut on a lower-page program (block 44
+  page 10) the next mount hits `WARNING ... mtdcore.c:1533` (short read on the
+  uncorrectable page), UBI `-74`, UBIFS `-5`, the root does not mount.
 ## Pairing model `dist3` (old, single pages), 2026-12-10/11
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
