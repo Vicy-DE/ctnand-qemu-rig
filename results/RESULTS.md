@@ -29,6 +29,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 | unit1-eo-nocut-10 (no cuts, seed 1) | guard | 1 | 2 | - | - | - | **1** (boot 2) | - | FAIL | as expected |
 | unit1-eo-30 (seed 33) | guard | 1 | 2 | 1 | 0 | 0 | **1** (boot 2) | - | FAIL | as expected |
 | slcpart-eo-5 (kernel slc-mode partition, seed 2) | slcpart | - | 2 | 0 | 1 | 0 | **1** (boot 2) | - | FAIL | as expected |
+| slcemu-eo-20 (ideal SLC baseline, seed 4) | slcemu | - | 20 | 0 | 19 | 1 | 0 | 780 | PASS | as expected |
 | passthrough-eo-30 (seed 21) | passthrough | 2 | 3 | 1 | 1 | 0 | **1** (boot 3) | - | FAIL | as expected |
 
 - **passthrough-eo-30:** `mlcguard passthrough=1` (no backups) on the measured
@@ -58,6 +59,11 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
   It fails as on the old model: after one cut on a lower-page program (block 44
   page 10) the next mount hits `WARNING ... mtdcore.c:1533` (short read on the
   uncorrectable page), UBI `-74`, UBIFS `-5`, the root does not mount.
+- **slcemu-eo-20:** the rig's own baseline on the new model: `simmlc` exports only
+  the lower pages of the `eo` pairing as an ideal SLC device (a cut damages only
+  the target page), no `mlcguard`. 20 boots, 20 cuts (19 page programs, 1 erase),
+  every boot verified, 0 programming-order violations. Runtime 800 s on a host
+  under heavy load.
 ## Pairing model `dist3` (old, single pages), 2026-12-10/11
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
