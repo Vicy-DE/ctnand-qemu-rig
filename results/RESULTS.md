@@ -26,6 +26,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 
 | Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|
+| **nocut-eo-30 (no cuts, regression, seed 32)** | guard | 2 | **30** | - | - | - | **0** | **1856** | PASS | as expected |
 | unit1-eo-nocut-10 (no cuts, seed 1) | guard | 1 | 2 | - | - | - | **1** (boot 2) | - | FAIL | as expected |
 | unit1-eo-30 (seed 33) | guard | 1 | 2 | 1 | 0 | 0 | **1** (boot 2) | - | FAIL | as expected |
 | slcpart-eo-5 (kernel slc-mode partition, seed 2) | slcpart | - | 2 | 0 | 1 | 0 | **1** (boot 2) | - | FAIL | as expected |
@@ -37,6 +38,14 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
   partner lower couple 110-111, written and fsync'ed earlier; at boot 3 UBI reads
   `error -74 (ECC error)` in PEB 46, UBIFS finds "corruption -3" in the journal
   (LEB 14), "LEB 14 scanning failed", and the root does not mount.
+- **nocut-eo-30:** the no-cut regression of `mlcguard` 7e6d7d4 with `unit_pages=2`:
+  30 boots, each verifying, writing 64 files, unmounting and powering off; 30 CLEAN,
+  0 verify failures, 0 programming-order violations, 0 patches, runtime 1553 s.
+  `simmlc` returned 34 weak reads (the first page of a block's newest upper couple
+  with bitflips at the threshold), 33 of them while UBI attached and UBIFS mounted.
+  All 34 were on blocks `mlcguard` had not written since its attach, so they were
+  reported (`open_euclean` 0) and UBI scrubbed each block once (34 "fixable
+  bit-flip", 34 "scrubbed PEB"): no scrub loop, no loss.
 - **unit1-eo-nocut-10:** the board's failure without any power cut. Boot 1
   formats, writes 64 files, unmounts and powers off cleanly; boot 2 cannot attach
   UBI: the volume table ends on the first page of an open upper couple (8 reads of
