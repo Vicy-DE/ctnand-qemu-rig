@@ -24,6 +24,15 @@ device (16384 bytes), the setting for this chip; 1 = single pages, the setting
 of the board's first installation. "Expected" is what the campaign must show:
 PASS = every boot verifies, FAIL = a verify failure must occur (control).
 
+In short: with `unit_pages=2`, `mlcguard` 7e6d7d4 came through 250 boots with a
+power cut (116 cuts on an upper couple, each destroying a lower couple written
+earlier) and 30 boots without, with no lost file; the last cut of both cut
+campaigns was verified by one extra boot. Every control failed as it must:
+without backups (passthrough) at the boot after the first upper-couple cut;
+with single-page units at the first boot after the format, without any cut,
+as on the board; the kernel's slc-mode partitions after one cut. The ideal-SLC
+baseline passed.
+
 | Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|
 | **guard-eo-200 (seed 31)** | guard | 2 | **200** | **66** | **133** | **1** | **0** | **3668** | PASS | as expected |
@@ -103,7 +112,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
   the target page), no `mlcguard`. 20 boots, 20 cuts (19 page programs, 1 erase),
   every boot verified, 0 programming-order violations. Runtime 800 s on a host
   under heavy load.
-## Pairing model `dist3` (old, single pages), 2026-12-10/11
+## Pairing model `dist3` (old, single pages): 2026-12-10/11, and one comparison of 2026-12-12
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
 |---|---|---|---|---|---|---|
