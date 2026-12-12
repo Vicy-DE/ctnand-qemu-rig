@@ -40,8 +40,10 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
   half of the word line), each destroying both pages of the partner lower couple:
   0 verify failures, 0 programming-order violations, 2859 commit records at the
   last boot, runtime 2277 s. `mlcguard` served the lost couple from its backup
-  after each cut: boots 2-50 each start with 1 patch (boot 1 had no cut before it;
-  the cut of boot 50 is not verified by this campaign). No cut landed in the pool: with `unit_pages=2` the
+  after each cut: boots 2-50 each start with 1 patch (boot 1 had no cut before it).
+  The cut of boot 50 was verified by one more boot without a cut on a copy of the
+  flash (guard-eo-upper-50-final: `-r -N -n 1`): VERIFY PASS 2963 = 2859 + 104
+  commits, 1 patch. No cut landed in the pool: with `unit_pages=2` the
   pool programs lower couples only. `simmlc` gave 66 weak reads up to the
   verifications; `mlcguard` withheld 4 of them (`open_euclean`: newest upper couple
   of a block it had written since the attach), UBI scrubbed 62 blocks.
