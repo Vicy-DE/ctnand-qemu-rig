@@ -1,0 +1,4 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CUT	0	4	1047	lower page program block 58 page 103 -> damaged pages 103 (target) and 102 (first half of the word line)	0/0	0/0/0	19	
+2	CUT	4	14	555	upper page program block 62 page 116 -> damaged pages 116 (target), 110 and 111 (partner lower couple)	0/0	0/0/0	20	
+3	VERIFY-FAIL	-	0	-	-	0/0	0/0/0	20	mount ubi0:rootfs failed

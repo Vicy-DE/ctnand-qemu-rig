@@ -27,7 +27,13 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 | Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|
 | unit1-eo-30 (seed 33) | guard | 1 | 2 | 1 | 0 | 0 | **1** (boot 2) | - | FAIL | as expected |
+| passthrough-eo-30 (seed 21) | passthrough | 2 | 3 | 1 | 1 | 0 | **1** (boot 3) | - | FAIL | as expected |
 
+- **passthrough-eo-30:** `mlcguard passthrough=1` (no backups) on the measured
+  pairing: the first upper-couple cut (boot 2, block 62 page 116) destroyed the
+  partner lower couple 110-111, written and fsync'ed earlier; at boot 3 UBI reads
+  `error -74 (ECC error)` in PEB 46, UBIFS finds "corruption -3" in the journal
+  (LEB 14), "LEB 14 scanning failed", and the root does not mount.
 - **unit1-eo-30:** `mlcguard` with single-page units on the measured chip fails at
   the first boot after the format, whatever the cut did: UBI's volume table
   (24576 bytes = pages 2, 3, 4 of its PEB) ends on page 4, the first page of an
