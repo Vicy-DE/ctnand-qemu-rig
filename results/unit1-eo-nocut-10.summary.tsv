@@ -1,0 +1,3 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CLEAN	0	64	-	-	0/0	0/0/0	55	
+2	VERIFY-FAIL	-	0	-	-	0/0	8/2/0	11	ubiattach failed
