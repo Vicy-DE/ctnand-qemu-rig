@@ -7,6 +7,40 @@ then writes until `simmlc` injects a power cut, damaging pages as MLC does: an
 interrupted upper-page program destroys its paired lower page. The next boot
 verifies again.
 
+Two pairing models (README, "The damage model and its limits"):
+
+- **`eo`**, since 2026-12-12 the default: the SK Hynix H27UCG8T2ATR-BC of the
+  Cubietruck as measured on the board. Pages come in couples (2j, 2j+1); an
+  interrupted program of an upper couple destroys both pages of its partner
+  lower couple; the first page of an upper couple is unreadable until the second
+  is programmed.
+- **`dist3`**: the single-page distance-3 model the rig had before. It is wrong
+  for this chip; the campaigns of 2026-12-10/11 below ran on it.
+
+## Pairing model `eo` (the chip as measured), `mlcguard` 7e6d7d4 (2026-12-12)
+
+`unit_pages` is `mlcguard`'s write unit: 2 = one couple per page of the guard
+device (16384 bytes), the setting for this chip; 1 = single pages, the setting
+of the board's first installation. "Expected" is what the campaign must show:
+PASS = every boot verifies, FAIL = a verify failure must occur (control).
+
+| Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unit1-eo-30 (seed 33) | guard | 1 | 2 | 1 | 0 | 0 | **1** (boot 2) | - | FAIL | as expected |
+
+- **unit1-eo-30:** `mlcguard` with single-page units on the measured chip fails at
+  the first boot after the format, whatever the cut did: UBI's volume table
+  (24576 bytes = pages 2, 3, 4 of its PEB) ends on page 4, the first page of an
+  upper couple whose second page is never written. Both copies read
+  `error -74 (ECC error)`, "both volume tables are corrupted", `ubiattach` fails.
+  The cut of boot 1 had landed on page 193 of pool block 2: with single pages the
+  pool programs pages 1, 3, 5, ... as "lower" pages, but 193 is the second page of
+  the upper couple 192-193, and the cut destroyed the pool records in 186-187.
+  This is the board's failure (data lost without any power cut, pool programming
+  upper pages).
+
+## Pairing model `dist3` (old, single pages), 2026-12-10/11
+
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
 |---|---|---|---|---|---|---|
 | guard-20 (`mlcguard`) | 20 | 9 | 11 | 0 | 0 | 584 |
@@ -47,7 +81,8 @@ verifies again.
   returns `-EIO` and UBIFS does not mount.
 
 Damage model limits: cuts land between flash operations (damage is applied, then
-the guest restarts). The pairing scheme (distance 3) is assumed, not yet confirmed
-on the real chip.
+the guest restarts). The pairing scheme of these campaigns (distance 3 over single
+pages) was an assumption; the measurement of 2026-12-12 showed it is wrong for the
+H27UCG8T2ATR-BC (see the `eo` campaigns above).
 
 Per-boot data: `<campaign>.summary.tsv`.

@@ -1,0 +1,3 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CUT	0	8	1285	upper page program block 2 page 193 -> damaged pages 193 (target), 186 and 187 (partner lower couple)	0/0	0/0/0	19	
+2	VERIFY-FAIL	-	0	-	-	1/1	8/3/0	12	ubiattach failed
