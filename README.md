@@ -7,10 +7,15 @@ had `fsync`'ed is still there. Then it does that again, hundreds of times, on
 the same simulated chip.
 
 It exists to test [`mlcguard`](https://github.com/Vicy-DE/mlcguard), a Linux
-MTD driver that makes UBI/UBIFS safe on raw MLC NAND. Current state: 830
-boots with an injected power cut in guard mode, 0 lost files. The same
-campaign without the protection loses the file system after the first cut
-that hits an upper page. Details: [results/RESULTS.md](results/RESULTS.md).
+MTD driver that makes UBI/UBIFS safe on raw MLC NAND. The simulated chip
+pairs its pages the way the Cubietruck's SK Hynix H27UCG8T2ATR-BC was
+measured to (couples of pages, see "The damage model" below). Current state
+on that model: 250 boots with an injected power cut in guard mode (116 of
+the cuts on an upper couple) plus 30 boots without cuts, 0 lost files. The
+same campaign without the protection loses the file system after the first
+cut that hits an upper couple, and `mlcguard` with single-page write units
+loses it without any cut, as it did on the board. Details:
+[results/RESULTS.md](results/RESULTS.md).
 
 ## The problem: paired pages
 
@@ -20,6 +25,12 @@ same cells. If power fails while the upper page is being programmed, the
 cells are left in an undefined state and the lower page is lost too. That
 lower page may hold data written long before, data the file system already
 reported as safely on flash.
+
+On the Cubietruck's chip the unit of pairing is not a page but a couple of
+pages, the two halves of a word line: an interrupted program of an upper
+couple can take a whole lower couple with it, and the first page of an
+upper couple cannot even be read until its second page is written.
+`mlcguard` therefore writes couples (`unit_pages=2`).
 
 UBI and UBIFS assume that a power cut damages only the page being written.
 On MLC NAND that assumption is wrong, which is why mainline UBI refuses to
@@ -280,7 +291,7 @@ real board.
 
 ## Controls
 
-A test that cannot fail proves nothing, so the rig comes with three controls.
+A test that cannot fail proves nothing, so the rig comes with four controls.
 
 **Passthrough: the failure the protection prevents.**
 
@@ -304,6 +315,21 @@ make baseline N=20
 Here `simmlc` exports only the lower pages as an SLC device and `mlcguard` is
 not loaded. Power cuts still happen, but paired-page loss cannot. Every boot
 must pass. This validates the workload and the verifier.
+
+**Single-page write units: the board's failure.**
+
+```
+./run-campaign.sh -u 1 -x -n 10            # with power cuts
+./run-campaign.sh -u 1 -N -x -n 10         # without any power cut
+```
+
+`mlcguard` with `unit_pages=1` writes single 8 KiB pages, as on the board's
+first installation. On the measured chip that loses data without any power
+cut: UBI and UBIFS leave blocks ending on the first page of an upper couple,
+which cannot be read until its second page is written. In the rig UBI's
+volume table (pages 2-4 of its block) ends on page 4, and the first boot
+after the format cannot attach UBI. With `PAIRING=dist3` the same
+configuration passes, which is why the old model never showed it.
 
 **Kernel `slc-mode` partitions: a finding.**
 

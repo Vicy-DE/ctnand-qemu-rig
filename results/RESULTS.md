@@ -26,6 +26,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 
 | Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
 |---|---|---|---|---|---|---|---|---|---|---|
+| **guard-eo-200 (seed 31)** | guard | 2 | **200** | **66** | **133** | **1** | **0** | **3668** | PASS | as expected |
 | **guard-eo-upper-50 (cuts aimed at upper pages, seed 41)** | guard | 2 | **50** | **50** | 0 | 0 | **0** | **2859** | PASS | as expected |
 | **nocut-eo-30 (no cuts, regression, seed 32)** | guard | 2 | **30** | - | - | - | **0** | **1856** | PASS | as expected |
 | unit1-eo-nocut-10 (no cuts, seed 1) | guard | 1 | 2 | - | - | - | **1** (boot 2) | - | FAIL | as expected |
@@ -34,6 +35,21 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 | slcemu-eo-20 (ideal SLC baseline, seed 4) | slcemu | - | 20 | 0 | 19 | 1 | 0 | 780 | PASS | as expected |
 | passthrough-eo-30 (seed 21) | passthrough | 2 | 3 | 1 | 1 | 0 | **1** (boot 3) | - | FAIL | as expected |
 
+- **guard-eo-200:** the main campaign: `mlcguard` 7e6d7d4 with `unit_pages=2` on the
+  measured pairing, cuts at random program or erase operations. 200 consecutive
+  boots on one simulated flash, 200 cuts: 66 on an upper couple (32 on its first
+  page, 34 on its second), each destroying both pages of the partner lower couple;
+  133 on a lower couple (71 of them on a second page, which also destroyed the
+  first); 1 erase. 71 cuts landed in the backup pool. 0 verify failures, 0
+  programming-order violations, 3668 commit records at the last boot. The cut of
+  boot 200 was verified by one more boot without a cut on a copy of the flash
+  (guard-eo-200-final: VERIFY PASS 3669 = 3668 + 1). 197 boots started with 1 patch;
+  the other 3 followed no cut (boot 1) or a cut on the first record of a new pool
+  block (boots 43, 70), which leaves nothing to patch. `simmlc` gave 290 weak reads
+  up to the verifications; `mlcguard` withheld 17 (`open_euclean`), over the whole
+  campaign (workload included) UBI logged 457 fixable bit-flips and scrubbed 358
+  blocks. Runtime 5156 s (25.8 s per boot on a host
+  shared with other heavy jobs; 9-10 s per boot when idle).
 - **guard-eo-upper-50:** `rig.cutkind=2`: the countdown runs over upper-page programs
   only, so every cut lands on an upper couple. 50 boots, 50 upper-couple cuts (24 on
   the first page of the couple, 26 on the second, which also destroyed the first
