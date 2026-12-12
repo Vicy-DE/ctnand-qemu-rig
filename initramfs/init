@@ -18,6 +18,7 @@
 # Lines the host (run-campaign.sh) parses:
 #   RIG: VERIFY PASS <commits> ... | RIG: VERIFY FAIL ... | RIG: SETUP FAIL ...
 #   RIG: DIRECT RESULT: ... | RIG: VOLREAD ERROR ... | RIG: BOOT CLEAN-END
+#   RIG: BOOT ORDERLY-END <reboot|poweroff> programs=<n>
 #   COMMIT <boot> <iter> <op> <path> <size> <sha256>
 #   MLCGUARD-STATS <key> <value>, SIMMLC-STATS <key> <value>
 #
@@ -42,6 +43,14 @@
 #   rig.cutkind=MASK ops counted towards the cut: 1 lower-page program,
 #                    2 upper-page program, 4 erase (default 7 = all)
 #   rig.nocut=1      no power cut: short workload, clean unmount
+#   rig.end=reboot|poweroff   with rig.nocut=1: no unmount and no sync(2) at
+#                    the end, but an orderly kernel restart or power-off
+#                    (reboot(2) from PID 1) with UBIFS mounted and the backup
+#                    log of mlcguard open. The kernel then runs its reboot
+#                    notifiers, as on "systemctl reboot" with the root on
+#                    NAND: simmlc shuts the chip down like a raw NAND, and
+#                    whoever writes after that hangs the reboot
+#   rig.simargs=a=1,b=2   extra simmlc module parameters (e.g. shutdown=0)
 #   rig.blocks=N     simmlc erase blocks (default 128)
 #   rig.files=N      number of file slots in the workload (default 32)
 #   rig.maxsize=N    maximum file size in bytes (default 262144)
@@ -69,6 +78,7 @@ say() { echo "RIG: $*"; }
 
 MODE=guard SEED=1 BOOT=0 CUTMAX=1500 NOCUT=0 BLOCKS=128 FILES=32 MAXSIZE=262144
 CUTKIND=7 ITER= POOL=16 GUARDARGS= TRACE=0 SHELL_AT_END=0 PAIRING=eo UNIT= WEAK=
+END= SIMEXTRA=
 for a in $(cat /proc/cmdline); do
 	case "$a" in
 	CONTROL=passthrough) MODE=passthrough ;;
@@ -78,6 +88,8 @@ for a in $(cat /proc/cmdline); do
 	rig.cutmax=*) CUTMAX=${a#*=} ;;
 	rig.cutkind=*) CUTKIND=${a#*=} ;;
 	rig.nocut=1) NOCUT=1 ;;
+	rig.end=reboot | rig.end=poweroff) END=${a#*=} ;;
+	rig.simargs=*) SIMEXTRA=$(echo "${a#*=}" | tr ',' ' ') ;;
 	rig.blocks=*) BLOCKS=${a#*=} ;;
 	rig.files=*) FILES=${a#*=} ;;
 	rig.maxsize=*) MAXSIZE=${a#*=} ;;
@@ -138,6 +150,7 @@ SIMARGS="disk=/dev/vda blocks=$BLOCKS seed=$SEED pairing=$PAIRING"
 [ "$MODE" = slcemu ] && SIMARGS="$SIMARGS slc_mode=1"
 [ "$MODE" = slcpart ] && SIMARGS="$SIMARGS slc_part=1"
 [ "$TRACE" = 1 ] && SIMARGS="$SIMARGS trace=1"
+[ -n "$SIMEXTRA" ] && SIMARGS="$SIMARGS $SIMEXTRA"
 insmod "$MD/simmlc.ko" $SIMARGS || { say "SETUP FAIL insmod simmlc $SIMARGS"; dump_kmsg simmlc; end_boot setup-fail; }
 FRESH=$(cat /sys/module/simmlc/parameters/fresh)
 say "simmlc loaded ($SIMARGS) fresh=$FRESH"
@@ -356,6 +369,17 @@ done
 echo 0 >/sys/module/simmlc/parameters/cut_after
 say "workload ended after $i iterations without a power cut"
 print_stats
+if [ -n "$END" ]; then
+	# Leave the backup log open: an fsync'ed write that no sync(2) follows
+	# (only sync, unmount and the reboot itself mark the log clean).
+	head -c 65536 /dev/urandom >.tmp/tail
+	fsync .tmp/tail || say "WORKLOAD fsync .tmp/tail failed"
+	say "BOOT ORDERLY-END $END programs=$(awk '$1 == "programs" { print $2 }' /sys/kernel/debug/simmlc/*/stats)"
+	# -n: no sync; -f: reboot(2) at once. The kernel runs its reboot
+	# notifiers; QEMU exits (-no-reboot).
+	if [ "$END" = reboot ]; then reboot -n -f; else poweroff -n -f; fi
+	sleep 3600
+fi
 cd /
 umount /mnt || say "umount failed"
 ubidetach -d 0 || say "ubidetach failed"

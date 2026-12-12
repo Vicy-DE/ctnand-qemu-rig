@@ -101,7 +101,36 @@ previous boot plus the `COMMIT` lines the previous boot printed.
 
 A campaign stops at the first boot that shows any of: `VERIFY FAIL`, a NAND
 programming-rule violation reported by `simmlc`, a setup failure, a kernel
-panic, a timeout, or a log without any rig marker.
+panic, a timeout, or a log without any rig marker. In a reboot campaign
+(below) also: an orderly reboot or power-off that does not come down
+(`HANG`), and a boot in which `mlcguard` promotes a backup although the
+previous boot ended in order (`UNCLEAN-ATTACH`).
+
+### Orderly reboots
+
+`make reboot` (`run-campaign.sh -E reboot|poweroff|mixed`) ends every boot
+the way `systemctl reboot` ends a system whose root is on the NAND: no
+unmount and no `sync(2)`, UBIFS mounted, the backup log of `mlcguard` open,
+then `reboot(2)`. The kernel runs its reboot notifiers. One of them is the
+MTD core's, which calls the `_reboot` hook of every MTD device in the order
+the devices were registered; the raw NAND layer's hook (`nand_shutdown()`)
+makes every later operation on the chip sleep for ever. `simmlc` does the
+same since 2026-12-12 (`shutdown=0` turns it off): after its hook ran, an
+operation logs `SIMMLC OPERATION AFTER SHUTDOWN` with a stack trace and
+never returns.
+
+This is the test for a stacked driver that writes at reboot. `mlcguard`
+up to 7e6d7d4 wrote its CLEAN record from its own `_reboot` hook, which the
+MTD core calls after the one of the lower device: on the board every
+orderly reboot hung there. The rig did not see it because `simmlc` had no
+`_reboot` hook and took writes until the reset, and because the boots of
+the no-cut campaigns unmount before they power off, which leaves nothing
+to write at the reboot.
+
+A boot passes if it comes down, and the next boot must find the log closed.
+The summary also says at how many reboots `mlcguard` programmed something
+between the last workload write and the shutdown of the chip (its CLEAN
+record); a campaign in which that never happened fails as vacuous.
 
 ## Running it
 
@@ -116,6 +145,7 @@ no kernel module is ever loaded on the host: all of that happens inside QEMU.
 make                      # fetch pinned inputs (76 MB), build modules and initramfs
 make campaign N=50        # 50 boots with power cuts on mlcguard; must pass every boot
 make nocut N=20           # 20 boots without power cuts (regression); must pass every boot
+make reboot N=20          # 20 boots ending in an orderly reboot or power-off; none may hang
 make control              # the same without protection; succeeds if it FAILS to verify
 make baseline             # the same on ideal SLC, without mlcguard; validates the rig
 make once                 # one interactive boot without a cut (Ctrl-A x quits QEMU)
@@ -175,7 +205,7 @@ boot  status  verify  commits  cut_op  cut_damage                               
 
 | Column | Meaning |
 |---|---|
-| `status` | `CUT`: verified, then ended by the power cut (the normal case). `CLEAN`: workload ended without a cut. `VERIFY-FAIL`, `VIOLATION`, `SETUP-FAIL`, `PANIC`, `TIMEOUT`, `UNKNOWN`: failures. |
+| `status` | `CUT`: verified, then ended by the power cut (the normal case). `CLEAN`: workload ended without a cut. `REBOOT`, `POWEROFF`: ended by an orderly reboot or power-off (`-E`). `VERIFY-FAIL`, `VIOLATION`, `SETUP-FAIL`, `PANIC`, `TIMEOUT`, `HANG`, `UNCLEAN-ATTACH`, `UNKNOWN`: failures. |
 | `verify` | commit records found and verified at the start of this boot; `-` if verification did not pass |
 | `commits` | operations committed by this boot before the cut |
 | `cut_op`, `cut_damage` | the flash operation the cut landed on, and the pages `simmlc` destroyed |
@@ -292,7 +322,7 @@ real board.
 
 ## Controls
 
-A test that cannot fail proves nothing, so the rig comes with four controls.
+A test that cannot fail proves nothing, so the rig comes with five controls.
 
 **Passthrough: the failure the protection prevents.**
 
@@ -331,6 +361,26 @@ which cannot be read until its second page is written. In the rig UBI's
 volume table (pages 2-4 of its block) ends on page 4, and the first boot
 after the format cannot attach UBI. With `PAIRING=dist3` the same
 configuration passes, which is why the old model never showed it.
+
+**The reboot order: the hang of the board.**
+
+```
+git clone -q https://github.com/Vicy-DE/mlcguard /tmp/mlcguard-old
+git -C /tmp/mlcguard-old checkout -q 7e6d7d4
+MLCGUARD_SRC=/tmp/mlcguard-old make build
+./run-campaign.sh -E reboot -n 3 -t 300      # HANG at boot 1
+```
+
+`mlcguard` 7e6d7d4 writes its CLEAN record from the MTD `_reboot` hook,
+after `simmlc` shut the chip down: the reboot never completes, the log
+shows `SIMMLC OPERATION AFTER SHUTDOWN: program by reboot` and, after 120 s,
+the hung-task report with the stack of the board (`mlcg_reboot` ->
+`mg_sync` -> lower write). With `-- rig.simargs=shutdown=0` (`simmlc`
+without the hook, as it was) the same module reboots, which is why the rig
+had not seen it. A second control builds the fixed `mlcguard` with its
+notifier in the wrong place (`./build-modules.sh
+KCFLAGS=-DMLCG_REBOOT_PRIORITY=-1`): the reboot completes after the
+notifier's 10 s timeout, and the next boot is an `UNCLEAN-ATTACH`.
 
 **Kernel `slc-mode` partitions: a finding.**
 

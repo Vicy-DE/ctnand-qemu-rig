@@ -33,7 +33,7 @@ KCC=${CROSS_COMPILE}gcc     # any recent gcc works; Debian used gcc-14 (see READ
 #   3. dl/mlcguard-<commit>     pinned commit, fetched by fetch-mlcguard.sh
 # The sources are only ever read: builds happen on a copy in build/mlcguard.
 MLCGUARD_REPO=${MLCGUARD_REPO:-https://github.com/Vicy-DE/mlcguard}
-MLCGUARD_COMMIT=${MLCGUARD_COMMIT:-7e6d7d4913eb7cbe4b2b550d96ae5e5806231ecb}
+MLCGUARD_COMMIT=${MLCGUARD_COMMIT:-621e2a8a548ea46f0cc1d4283e3ea08e7b526d80}
 MLCGUARD_CACHE=$DL/mlcguard-$MLCGUARD_COMMIT
 if [ -n "${MLCGUARD_SRC:-}" ]; then
 	MLCGUARD_ORIGIN=override

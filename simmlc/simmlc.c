@@ -87,6 +87,18 @@
  *     measured level: the open first page is always uncorrectable, its
  *     partner always reports bitflips at the threshold.
  *
+ * Orderly reboot
+ * --------------
+ * Like the raw NAND layer (nand_base.c: mtd->_reboot = nand_shutdown), simmlc
+ * has a _reboot hook. The MTD core calls it from a reboot notifier of
+ * priority 0 on reboot, halt, power-off and kexec. From then on the chip is
+ * shut down: every later operation logs "SIMMLC OPERATION AFTER SHUTDOWN"
+ * once per caller and then sleeps for ever, as nand_get_device() does on a
+ * suspended chip. A stacked driver that still writes at that point (from its
+ * own _reboot hook, which runs after this one because its device was
+ * registered later) hangs the reboot, here as on the board. shutdown=0
+ * removes the hook (the behaviour of simmlc before 2026-12-12).
+ *
  * Rules checked on every program (a violation logs "SIMMLC RULE VIOLATION"
  * plus a stack trace, and is counted):
  *   - pages of a block are programmed in strictly ascending order, each at
@@ -132,6 +144,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/vmalloc.h>
+#include <linux/wait.h>
 
 #define SM_MAGIC	"SIMMLC01"
 #define SM_VERSION	3	/* 3: pairing model in the header */
@@ -255,6 +268,10 @@ static unsigned int weak_permille = 16;
 module_param(weak_permille, uint, 0644);
 MODULE_PARM_DESC(weak_permille, "eo: reads per 1000 of the first page of a block's newest upper couple that report bitflips at the threshold (measured: 16)");
 
+static bool shutdown = true;
+module_param(shutdown, bool, 0444);
+MODULE_PARM_DESC(shutdown, "1 (default): shut the chip down on reboot, halt and power-off as the raw NAND layer does; later operations block for ever. 0: no _reboot hook");
+
 static int fresh;
 module_param(fresh, int, 0444);
 MODULE_PARM_DESC(fresh, "1 if the backing store was (re)formatted by this load (read-only)");
@@ -289,7 +306,11 @@ static struct {
 	u32 cut_armed;		/* N of the current arming */
 	u64 ops, programs, erases, page_reads, ebadmsg_pages, violations;
 	u64 open_reads, partner_reads, weak_reads;
+	bool shut_down;		/* _reboot ran: the chip takes no operation */
+	u64 late_ops;		/* operations that arrived after that */
 } sm;
+
+static DECLARE_WAIT_QUEUE_HEAD(sm_never_wq);	/* nobody wakes it */
 
 /* xorshift32: seeded, so that a campaign is reproducible from its seed. */
 static u32 sm_xorshift(u32 *state)
@@ -622,6 +643,42 @@ static loff_t sm_oob_pos(u64 page)
 
 /* ---- rules, cut, damage ------------------------------------------------- */
 
+/*
+ * Take the device for one MTD operation, as nand_get_device() does: after
+ * the shutdown for reboot the caller sleeps for ever.
+ */
+static void sm_get_device(const char *what)
+{
+	mutex_lock(&sm_lock);
+	if (likely(!sm.shut_down))
+		return;
+	sm.late_ops++;
+	pr_emerg("SIMMLC OPERATION AFTER SHUTDOWN: %s by %s (pid %d), #%llu; it blocks for ever, as on a raw NAND chip after nand_shutdown()\n",
+		 what, current->comm, task_pid_nr(current), sm.late_ops);
+	if (sm.late_ops <= 3)
+		dump_stack();
+	mutex_unlock(&sm_lock);
+	for (;;)
+		wait_event(sm_never_wq, false);
+}
+
+/*
+ * mtd->_reboot, called by the MTD core's reboot notifier: wait for the
+ * operation in flight, then take no further one (nand_shutdown()).
+ */
+static void sm_shutdown(struct mtd_info *mtd)
+{
+	mutex_lock(&sm_lock);
+	if (!sm.shut_down) {
+		sm.shut_down = true;
+		sm_put_hdr();
+		sm_sync();
+		pr_info("SIMMLC SHUTDOWN: chip shut down for reboot after op #%llu (%llu programs, %llu erases); later operations block\n",
+			sm.ops, sm.programs, sm.erases);
+	}
+	mutex_unlock(&sm_lock);
+}
+
 /* Report a broken NAND programming rule. Called with sm_lock held. */
 static __printf(1, 2) void sm_violation(const char *fmt, ...)
 {
@@ -794,7 +851,7 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 	ops->retlen = 0;
 	ops->oobretlen = 0;
 
-	mutex_lock(&sm_lock);
+	sm_get_device("read");
 	while (ops->retlen < len || ops->oobretlen < ooblen) {
 		size_t dl = min_t(size_t, len - ops->retlen, writesize - col);
 		size_t ol = min_t(size_t, ooblen - ops->oobretlen,
@@ -958,7 +1015,7 @@ static int sm_write_oob(struct mtd_info *mtd, loff_t to,
 		return -EINVAL;
 	}
 
-	mutex_lock(&sm_lock);
+	sm_get_device("program");
 	while (ops->retlen < len || ops->oobretlen < ooblen) {
 		size_t dl = min_t(size_t, len - ops->retlen, writesize);
 		size_t ol = min_t(size_t, ooblen - ops->oobretlen,
@@ -995,7 +1052,7 @@ static int sm_erase(struct mtd_info *mtd, struct erase_info *instr)
 	if ((addr & (ebsize - 1)) || (end & (ebsize - 1)) || end > mtd->size)
 		return -EINVAL;
 
-	mutex_lock(&sm_lock);
+	sm_get_device("erase");
 	for (; addr < end; addr += ebsize) {
 		u32 b = div_u64(addr, ebsize);
 		struct sm_blk *bk = &sm.blk[b];
@@ -1036,7 +1093,7 @@ static int sm_block_isbad(struct mtd_info *mtd, loff_t ofs)
 
 	if (b >= blocks)
 		return -EINVAL;
-	mutex_lock(&sm_lock);
+	sm_get_device("block_isbad");
 	bad = sm.blk[b].bad;
 	mutex_unlock(&sm_lock);
 	return bad ? 1 : 0;
@@ -1049,7 +1106,7 @@ static int sm_block_markbad(struct mtd_info *mtd, loff_t ofs)
 
 	if (b >= blocks)
 		return -EINVAL;
-	mutex_lock(&sm_lock);
+	sm_get_device("block_markbad");
 	pr_warn("block %u marked bad by upper layer\n", b);
 	sm.blk[b].bad = 1;
 	ret = sm_put_blk(b);
@@ -1150,6 +1207,8 @@ static int sm_stats_show(struct seq_file *s, void *unused)
 		   sm.open_reads, sm.partner_reads, sm.weak_reads);
 	seq_printf(s, "cut_armed %u\ncut_left %u\ncut_kind %u\n",
 		   sm.cut_armed, sm.cut_left, cut_kind);
+	seq_printf(s, "shutdown_hook %d\nshut_down %d\nlate_ops %llu\n",
+		   shutdown ? 1 : 0, sm.shut_down ? 1 : 0, sm.late_ops);
 	seq_printf(s, "pages_programmed %llu\npages_damaged %llu\nopen_upper_couples %llu\nblocks_bad %u\nblocks_needs_erase %u\nmax_erase_count %u\n",
 		   programmed, damaged, open_couples, bad, needs_erase, max_ec);
 	mutex_unlock(&sm_lock);
@@ -1343,6 +1402,8 @@ static int __init simmlc_init(void)
 	mtd->_write_oob = sm_write_oob;
 	mtd->_block_isbad = sm_block_isbad;
 	mtd->_block_markbad = sm_block_markbad;
+	if (shutdown)
+		mtd->_reboot = sm_shutdown;
 	mtd_set_ooblayout(mtd, &sm_ooblayout);
 	if (!slc_mode)
 		mtd_set_pairing_scheme(mtd, &sm_pairing);

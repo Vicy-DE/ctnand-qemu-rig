@@ -22,7 +22,7 @@ IMAGES   := out/initrd.img out/vmlinuz
 SCRIPTS  := $(wildcard *.sh) tools/bench-boot.sh
 CAMPAIGN  = ./run-campaign.sh -n $(N) -s $(SEED) -c $(CUTMAX) -p $(PAIRING) $(if $(UNIT),-u $(UNIT)) $(if $(OUTDIR),-o $(OUTDIR))
 
-.PHONY: all help fetch build campaign nocut control baseline once check clean distclean
+.PHONY: all help fetch build campaign nocut reboot control baseline once check clean distclean
 
 all: ## fetch the pinned inputs and build everything (the default)
 	./build-all.sh
@@ -48,6 +48,9 @@ campaign: $(IMAGES) ## N boots with power cuts; MODE=guard must pass every boot
 
 nocut: $(IMAGES) ## N boots without power cuts (regression); MODE=guard must pass every boot
 	$(CAMPAIGN) -N -m $(MODE) $(if $(ARGS),-- $(ARGS))
+
+reboot: $(IMAGES) ## N boots that end with an orderly reboot or power-off, UBIFS mounted; none may hang
+	$(CAMPAIGN) -E mixed -t 180 -m $(MODE) $(if $(ARGS),-- $(ARGS))
 
 control: $(IMAGES) ## the same without protection (passthrough); succeeds if it FAILS to verify
 	$(CAMPAIGN) -m passthrough -x $(if $(ARGS),-- $(ARGS))
