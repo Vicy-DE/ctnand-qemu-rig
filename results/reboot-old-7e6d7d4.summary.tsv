@@ -1,0 +1,2 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	HANG	0	64	-	-	0/0	0/0/0	300	reboot did not complete within 300s: program by reboot (pid 761), #1 after the chip was shut down

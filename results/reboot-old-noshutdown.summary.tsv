@@ -1,0 +1,4 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	REBOOT	0	64	-	-	0/0	0/0/0	12	simmlc did not shut the chip down (shutdown=0?): says nothing about the reboot order
+2	REBOOT	64	64	-	-	0/0	0/0/0	13	simmlc did not shut the chip down (shutdown=0?): says nothing about the reboot order
+3	REBOOT	128	64	-	-	0/0	0/0/1	13	simmlc did not shut the chip down (shutdown=0?): says nothing about the reboot order

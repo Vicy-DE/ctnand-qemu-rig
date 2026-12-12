@@ -112,6 +112,50 @@ baseline passed.
   the target page), no `mlcguard`. 20 boots, 20 cuts (19 page programs, 1 erase),
   every boot verified, 0 programming-order violations. Runtime 800 s on a host
   under heavy load.
+## Orderly reboots: `mlcguard` 621e2a8 against 7e6d7d4 (2026-12-12)
+
+On the board every `systemctl reboot` of the system running from the NAND hung:
+`mlcguard` 7e6d7d4 wrote its CLEAN record from the MTD `_reboot` hook, which the
+MTD core calls after the hook of the lower raw NAND (`nand_shutdown()`), and
+blocked in `nand_get_device()` for ever. The rig had not seen it: `simmlc` had no
+`_reboot` hook, and the boots without a cut unmount before they power off, which
+leaves nothing to write at the reboot. Since this day `simmlc` shuts the chip down
+at reboot as the raw NAND layer does, and `run-campaign.sh -E` ends each boot by
+`reboot(2)` with UBIFS mounted and the backup log open (README, "Orderly reboots").
+
+| Campaign | `mlcguard` | `simmlc` | Boots | Outcome | Expected |
+|---|---|---|---|---|---|
+| reboot-old-7e6d7d4 (seed 51, reboot) | 7e6d7d4 | shuts down | 1 | **HANG** at boot 1: `program by reboot` after the shutdown, QEMU killed after 300 s | HANG, as on the board |
+| reboot-old-noshutdown (seed 51, reboot) | 7e6d7d4 | `shutdown=0` (as before) | 3 | 3 reboots complete, campaign rejected as vacuous | no hang: why the rig missed it |
+| reboot-wrong-order (seed 51, reboot) | 621e2a8 built with `-DMLCG_REBOOT_PRIORITY=-1` | shuts down | 2 | boot 1 reboots after the notifier's 10 s timeout, boot 2 **UNCLEAN-ATTACH** (1 patch) | no hang, but the CLEAN record is lost and the harness says so |
+| **reboot-eo-30 (seed 52, reboot and power-off in turn)** | **621e2a8** | shuts down | **30** | **30 come down (15 reboots, 15 power-offs), CLEAN record written at all 30, every next attach clean, 30 VERIFY PASS** | PASS |
+| nocut-eo-5-fix (seed 53, no cuts) | 621e2a8 | shuts down | 5 | 5 CLEAN, 5 VERIFY PASS | PASS |
+| guard-eo-30-fix (seed 54, power cuts) | 621e2a8 | shuts down | 30 | 30 VERIFY PASS, 30 cuts (8 upper couple, 22 lower couple), 29 boots with 1 patch | PASS |
+
+- **reboot-old-7e6d7d4:** the reproduction. `simmlc` logs `SIMMLC SHUTDOWN` (the
+  MTD core's notifier for the lower device), then `SIMMLC OPERATION AFTER SHUTDOWN:
+  program by reboot` with the stack `mlcg_reboot` <- `mtd_reboot_notifier` <-
+  `kernel_restart`, and later the kernel's hung-task report ("blocked for more than 120 seconds") for the same
+  task: the stack of the board's UART log, with `sm_get_device` in the place of
+  `nand_get_device`. Console excerpt:
+  [reboot-old-7e6d7d4.hang.txt](reboot-old-7e6d7d4.hang.txt).
+- **reboot-old-noshutdown:** the same module on `simmlc` without the hook reboots
+  in 12 s every time. The harness marks such boots ("simmlc did not shut the chip
+  down") and fails the campaign, because it says nothing about the order.
+- **reboot-wrong-order:** `mlcguard` 621e2a8 has a second line of defence: its
+  notifier runs the marking in a work item and waits at most 10 s. Built with the
+  notifier below the MTD core's (the order that hung), the work item blocks in
+  `simmlc`, the notifier logs "backup log not marked clean within 10 s" and the
+  reboot completes. The next attach promotes the newest backup, as after a power
+  cut, and the harness reports `UNCLEAN-ATTACH`: a lost CLEAN record does not
+  pass unnoticed either.
+- **reboot-eo-30:** the fix. At every reboot and power-off `mlcguard` programmed
+  one write unit (2 pages: the CLEAN record) between the last workload write and
+  the shutdown of the chip, nothing arrived after the shutdown, and no boot
+  promoted a backup. 1856 commit records verified at boot 30, 0 violations, 426 s.
+- **nocut-eo-5-fix, guard-eo-30-fix:** regression of the changed `simmlc` and
+  `mlcguard` on the existing campaigns.
+
 ## Pairing model `dist3` (old, single pages): 2026-12-10/11, and one comparison of 2026-12-12
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |

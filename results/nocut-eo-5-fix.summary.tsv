@@ -1,0 +1,6 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CLEAN	0	64	-	-	0/0	0/0/0	13	
+2	CLEAN	64	64	-	-	0/0	0/0/0	15	
+3	CLEAN	128	64	-	-	0/0	0/0/2	15	
+4	CLEAN	192	64	-	-	0/0	0/0/2	13	
+5	CLEAN	256	64	-	-	0/0	0/0/0	13	

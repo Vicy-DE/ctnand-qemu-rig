@@ -1,0 +1,31 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	CUT	0	18	1892	upper page program block 53 page 156 -> damaged pages 156 (target), 150 and 151 (partner lower couple)	0/0	0/0/1	7	
+2	CUT	18	8	662	lower page program block 6 page 186 -> damaged page 186	1/0	0/0/0	6	
+3	CUT	26	35	2426	upper page program block 69 page 92 -> damaged pages 92 (target), 86 and 87 (partner lower couple)	1/0	0/0/0	10	
+4	CUT	61	28	1953	lower page program block 3 page 34 -> damaged page 34	1/0	0/0/0	9	
+5	CUT	89	19	1467	lower page program block 7 page 211 -> damaged pages 211 (target) and 210 (first half of the word line)	1/0	0/0/0	8	
+6	CUT	108	6	860	lower page program block 10 page 54 -> damaged page 54	1/0	0/0/1	6	
+7	CUT	114	38	2231	lower page program block 93 page 71 -> damaged pages 71 (target) and 70 (first half of the word line)	1/0	0/0/0	10	
+8	CUT	152	10	1204	upper page program block 99 page 16 -> damaged pages 16 (target), 10 and 11 (partner lower couple)	1/0	0/0/1	7	
+9	CUT	162	2	180	upper page program block 34 page 40 -> damaged pages 40 (target), 34 and 35 (partner lower couple)	1/0	0/0/0	6	
+10	CUT	164	29	1318	lower page program block 9 page 118 -> damaged page 118	1/0	0/0/0	8	
+11	CUT	193	26	1133	upper page program block 35 page 144 -> damaged pages 144 (target), 138 and 139 (partner lower couple)	1/0	0/0/1	8	
+12	CUT	219	11	1361	lower page program block 53 page 62 -> damaged page 62	1/0	0/0/1	9	
+13	CUT	230	1	288	lower page program block 44 page 70 -> damaged page 70	1/0	0/0/0	6	
+14	CUT	231	33	1831	upper page program block 102 page 40 -> damaged pages 40 (target), 34 and 35 (partner lower couple)	1/0	0/0/1	10	
+15	CUT	264	23	962	lower page program block 9 page 126 -> damaged page 126	1/0	0/0/0	9	
+16	CUT	287	32	2534	lower page program block 0 page 163 -> damaged pages 163 (target) and 162 (first half of the word line)	1/0	0/0/1	11	
+17	CUT	319	0	1220	lower page program block 4 page 35 -> damaged pages 35 (target) and 34 (first half of the word line)	1/0	0/0/0	6	
+18	CUT	319	9	1222	lower page program block 73 page 63 -> damaged pages 63 (target) and 62 (first half of the word line)	1/0	0/0/0	8	
+19	CUT	328	18	1339	lower page program block 78 page 107 -> damaged pages 107 (target) and 106 (first half of the word line)	1/0	0/0/2	8	
+20	CUT	346	28	1664	lower page program block 1 page 91 -> damaged pages 91 (target) and 90 (first half of the word line)	1/0	0/0/2	8	
+21	CUT	374	39	2378	lower page program block 103 page 119 -> damaged pages 119 (target) and 118 (first half of the word line)	1/0	0/0/1	11	
+22	CUT	413	3	1410	lower page program block 12 page 162 -> damaged page 162	1/0	0/0/1	7	
+23	CUT	416	13	1863	lower page program block 51 page 170 -> damaged page 170	1/0	0/0/0	7	
+24	CUT	429	5	833	lower page program block 89 page 55 -> damaged pages 55 (target) and 54 (first half of the word line)	1/0	0/0/0	7	
+25	CUT	434	17	1662	lower page program block 9 page 91 -> damaged pages 91 (target) and 90 (first half of the word line)	1/0	0/0/1	8	
+26	CUT	451	25	1253	lower page program block 69 page 215 -> damaged pages 215 (target) and 214 (first half of the word line)	1/0	0/0/1	8	
+27	CUT	476	31	2994	lower page program block 5 page 214 -> damaged page 214	1/0	0/0/2	10	
+28	CUT	507	3	518	upper page program block 63 page 204 -> damaged pages 204 (target), 198 and 199 (partner lower couple)	1/0	0/0/0	6	
+29	CUT	510	9	998	lower page program block 97 page 26 -> damaged page 26	1/0	0/0/1	7	
+30	CUT	519	20	874	upper page program block 83 page 100 -> damaged pages 100 (target), 94 and 95 (partner lower couple)	1/0	0/0/0	8	

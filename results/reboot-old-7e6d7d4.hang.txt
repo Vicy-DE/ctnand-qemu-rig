@@ -1,0 +1,77 @@
+# runs/reboot-old-7e6d7d4/boot-001.log, from the end of the workload: mlcguard 7e6d7d4 on simmlc with the _reboot hook
+# (./run-campaign.sh -n 3 -s 51 -E reboot -t 300 -o runs/reboot-old-7e6d7d4; QEMU killed by the timeout at 300 s)
+RIG: BOOT ORDERLY-END reboot programs=3378
+[   10.567610] simmlc: SIMMLC SHUTDOWN: chip shut down for reboot after op #3502 (3378 programs, 124 erases); later operations block
+[   10.568000] simmlc: SIMMLC OPERATION AFTER SHUTDOWN: program by reboot (pid 761), #1; it blocks for ever, as on a raw NAND chip after nand_shutdown()
+[   10.568560] CPU: 0 UID: 0 PID: 761 Comm: reboot Tainted: G           OE      6.12.121+deb13-armmp #1  Debian 6.12.121-1
+[   10.568740] Tainted: [O]=OOT_MODULE, [E]=UNSIGNED_MODULE
+[   10.568756] Hardware name: Generic DT based system
+[   10.568832] Call trace: 
+[   10.568958]  unwind_backtrace from show_stack+0x18/0x1c
+[   10.569349]  show_stack from dump_stack_lvl+0x54/0x68
+[   10.569361]  dump_stack_lvl from sm_get_device.part.0+0x78/0xc0 [simmlc]
+[   10.569664]  sm_get_device.part.0 [simmlc] from sm_write_oob+0x730/0x810 [simmlc]
+[   10.569683]  sm_write_oob [simmlc] from mlcg_lo_write+0xa8/0x104 [mlcguard]
+[   10.569702]  mlcg_lo_write [mlcguard] from unit_write_page+0x5c/0xac [mlcguard]
+[   10.569721]  unit_write_page [mlcguard] from pool_append+0x90/0x13c [mlcguard]
+[   10.569739]  pool_append [mlcguard] from mg_sync+0x50/0x74 [mlcguard]
+[   10.569756]  mg_sync [mlcguard] from mlcg_mark_clean+0x18/0x64 [mlcguard]
+[   10.569774]  mlcg_mark_clean [mlcguard] from mlcg_reboot+0x20/0x2c [mlcguard]
+[   10.569793]  mlcg_reboot [mlcguard] from mtd_reboot_notifier+0x1c/0x24
+[   10.569812]  mtd_reboot_notifier from notifier_call_chain+0x94/0x110
+[   10.569826]  notifier_call_chain from blocking_notifier_call_chain+0x4c/0x68
+[   10.569837]  blocking_notifier_call_chain from kernel_restart+0x24/0x9c
+[   10.569848]  kernel_restart from __do_sys_reboot+0x154/0x250
+[   10.569857]  __do_sys_reboot from ret_fast_syscall+0x0/0x1c
+[   10.569906] Exception stack(0xe2651fa8 to 0xe2651ff0)
+[   10.569961] 1fa0:                   00000002 00000006 fee1dead 28121969 01234567 001161e4
+[   10.569980] 1fc0: 00000002 00000006 00000003 00000058 00000000 0015fd34 00000002 00161f20
+[   10.569986] 1fe0: 00000058 beb44ccc 000c9f99 00011166
+[  242.674065] INFO: task ubifs_bgt0_0:149 blocked for more than 120 seconds.
+[  242.674605]       Tainted: G           OE      6.12.121+deb13-armmp #1 Debian 6.12.121-1
+[  242.675053] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  242.675344] task:ubifs_bgt0_0    state:D stack:0     pid:149   tgid:149   ppid:2      flags:0x00000000
+[  242.675657] Call trace: 
+[  242.675686]  __schedule from schedule+0x28/0xf0
+[  242.675899]  schedule from schedule_preempt_disabled+0x14/0x18
+[  242.676060]  schedule_preempt_disabled from __mutex_lock.constprop.0+0x454/0x818
+[  242.676250]  __mutex_lock.constprop.0 from mlcg_write+0x7c/0x110 [mlcguard]
+[  242.676458]  mlcg_write [mlcguard] from mtd_write_oob_std+0xa4/0xac
+[  242.676586]  mtd_write_oob_std from mtd_write+0x68/0x94
+[  242.676688]  mtd_write from ubi_io_write+0x120/0x67c [ubi]
+[  242.676827]  ubi_io_write [ubi] from ubi_eba_write_leb+0xa8/0x808 [ubi]
+[  242.676984]  ubi_eba_write_leb [ubi] from ubi_leb_write+0xd0/0x120 [ubi]
+[  242.677142]  ubi_leb_write [ubi] from ubifs_leb_write+0xa8/0x10c [ubifs]
+[  242.677523]  ubifs_leb_write [ubifs] from ubifs_wbuf_sync_nolock+0x104/0x330 [ubifs]
+[  242.677736]  ubifs_wbuf_sync_nolock [ubifs] from ubifs_bg_wbufs_sync+0x5c/0x1b8 [ubifs]
+[  242.679033]  ubifs_bg_wbufs_sync [ubifs] from ubifs_bg_thread+0xc4/0x198 [ubifs]
+[  242.679623]  ubifs_bg_thread [ubifs] from kthread+0xe4/0x100
+[  242.679763]  kthread from ret_from_fork+0x14/0x28
+[  242.679860] Exception stack(0xe0919fb0 to 0xe0919ff8)
+[  242.679958] 9fa0:                                     00000000 00000000 00000000 00000000
+[  242.680111] 9fc0: 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+[  242.680260] 9fe0: 00000000 00000000 00000000 00000000 00000013 00000000
+[  242.680468] INFO: task reboot:761 blocked for more than 120 seconds.
+[  242.680597]       Tainted: G           OE      6.12.121+deb13-armmp #1 Debian 6.12.121-1
+[  242.680738] "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+[  242.680874] task:reboot          state:D stack:0     pid:761   tgid:761   ppid:1      flags:0x00000004
+[  242.681067] Call trace: 
+[  242.681080]  __schedule from schedule+0x28/0xf0
+[  242.681223]  schedule from sm_get_device.part.0+0xb4/0xc0 [simmlc]
+[  242.681475]  sm_get_device.part.0 [simmlc] from sm_write_oob+0x730/0x810 [simmlc]
+[  242.681640]  sm_write_oob [simmlc] from mlcg_lo_write+0xa8/0x104 [mlcguard]
+[  242.681774]  mlcg_lo_write [mlcguard] from unit_write_page+0x5c/0xac [mlcguard]
+[  242.681912]  unit_write_page [mlcguard] from pool_append+0x90/0x13c [mlcguard]
+[  242.682058]  pool_append [mlcguard] from mg_sync+0x50/0x74 [mlcguard]
+[  242.682184]  mg_sync [mlcguard] from mlcg_mark_clean+0x18/0x64 [mlcguard]
+[  242.682312]  mlcg_mark_clean [mlcguard] from mlcg_reboot+0x20/0x2c [mlcguard]
+[  242.682445]  mlcg_reboot [mlcguard] from mtd_reboot_notifier+0x1c/0x24
+[  242.682574]  mtd_reboot_notifier from notifier_call_chain+0x94/0x110
+[  242.682697]  notifier_call_chain from blocking_notifier_call_chain+0x4c/0x68
+[  242.682828]  blocking_notifier_call_chain from kernel_restart+0x24/0x9c
+[  242.682950]  kernel_restart from __do_sys_reboot+0x154/0x250
+[  242.683066]  __do_sys_reboot from ret_fast_syscall+0x0/0x1c
+[  242.683171] Exception stack(0xe2651fa8 to 0xe2651ff0)
+[  242.683269] 1fa0:                   00000002 00000006 fee1dead 28121969 01234567 001161e4
+[  242.683412] 1fc0: 00000002 00000006 00000003 00000058 00000000 0015fd34 00000002 00161f20
+[  242.683552] 1fe0: 00000058 beb44ccc 000c9f99 00011166

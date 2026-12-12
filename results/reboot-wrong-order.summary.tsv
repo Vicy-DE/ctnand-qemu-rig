@@ -1,0 +1,3 @@
+boot	status	verify	commits	cut_op	cut_damage	guard_patches	sim_reads	secs	note
+1	REBOOT	0	64	-	-	0/0	0/0/0	22	nothing programmed at reboot
+2	UNCLEAN-ATTACH	64	64	-	-	1/0	0/0/0	25	mlcguard promoted a backup although the previous boot ended in order
