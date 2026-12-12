@@ -68,6 +68,7 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |
 |---|---|---|---|---|---|---|
+| unit1-dist3-20 (2026-12-12: `mlcguard` 7e6d7d4 with `unit_pages=1`, seed 33) | 20 | 1 | 18 | 1 | 0 | 588 |
 | guard-20 (`mlcguard`) | 20 | 9 | 11 | 0 | 0 | 584 |
 | guard-20-final (`mlcguard`, final `/init`) | 20 | 4 | 16 | 0 | 0 | 513 |
 | guard-erasecut-10 (`mlcguard`, cuts aimed at erases) | 10 | 0 | 0 | 10 | 0 | 646 |
@@ -81,6 +82,11 @@ PASS = every boot verifies, FAIL = a verify failure must occur (control).
 | slcpart-3 (kernel slc-mode partitions) | 2 | 0 | 1 | 0 | **1** | 0 |
 | slcpart-5-v3 (kernel slc-mode partitions, after the rig cleanup, seed 2) | 2 | 0 | 1 | 0 | **1** | 0 |
 
+- **unit1-dist3-20 (comparison, 2026-12-12):** `mlcguard` 7e6d7d4 with single-page
+  units, the configuration the board failed with, on the old model: 20 boots, 0
+  verify failures. The same configuration fails at boot 2 on the measured pairing
+  (unit1-eo-30, unit1-eo-nocut-10). The old model could not show the board's
+  failure; the new one does.
 - **guard-500:** 500 consecutive boots on one simulated flash, 0 verify failures,
   0 NAND programming-order violations. Runtime 6971 s. It ran the
   pre-cleanup `mlcguard` build.
