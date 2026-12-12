@@ -8,7 +8,8 @@
  *
  * Geometry (defaults): writesize 8192, 256 pages per block, oobsize 128 with
  * an AUTO-layout free region of 32 bytes (bytes 2..33); the block count is
- * the "blocks" parameter.
+ * the "blocks" parameter. (The real chip has 640 OOB bytes per page; the
+ * smaller OOB area only shrinks the backing store.)
  *
  * Paired pages
  * ------------
@@ -20,14 +21,34 @@
  * written, and possibly fsync'ed, long before - is lost together with the
  * upper page.
  *
- * The pairing simulated here ("distance 3"), per block of ppb pages:
- *   lower pages: 0 and all odd pages except ppb-1
- *   upper pages: all even pages >= 2, and ppb-1
- *   partner(2) = 0, partner(ppb-1) = ppb-3, partner(n) = n-3 otherwise
+ * Two pairing models, chosen with the "pairing" parameter. Both are the same
+ * distance-3 rule, applied to units of U pages (U = 1 or 2); with nu = ppb/U
+ * units per block:
+ *   lower units: 0 and all odd units except nu-1
+ *   upper units: all even units >= 2, and nu-1
+ *   partner(2) = 0, partner(nu-1) = nu-3, partner(u) = u-3 otherwise
  *
- *   page     0  1  2  3  4  5  6  ...  ppb-3  ppb-2  ppb-1
- *   role     L  L  U  L  U  L  U  ...    L      U      U
- *   partner  -  -  0  -  1  -  3  ...    -    ppb-5  ppb-3
+ * pairing=eo (default): the SK Hynix H27UCG8T2ATR-BC of the Cubietruck as
+ *   measured on the chip on 2026-12-12. Each word line is programmed in two
+ *   halves, so the pages come in couples (2j, 2j+1), U = 2:
+ *
+ *   page     0 1  2 3  4 5  6 7  8 9  10 11 ... 4k 4k+1 ... 250 251  252 253  254 255
+ *   couple   L    L    U    L    U    L     ... U         ... L        U        U
+ *   partner  -    -    0 1  -    2 3  -     ... 4k-6 4k-5 ... -      246 247  250 251
+ *
+ *   Measured read behaviour, modelled here:
+ *   - the first page of an upper couple cannot be read (uncorrectable at the
+ *     default read level) until the second page of the couple is programmed;
+ *     until then its lower partner page reads with 15-40 bitflips per
+ *     1024 bytes. Programming the second page repairs both.
+ *   - the first page of the newest upper couple of a block (nothing
+ *     programmed after it, also the last couple of a full block) reads with
+ *     up to 40 bitflips per 1024 bytes: at or above the bitflip threshold
+ *     (30) in 4 of 252 measured reads ("weak_permille", default 16).
+ *
+ * pairing=dist3: the old model of this rig, kept for comparison: single
+ *   pages, U = 1 (page 0 and odd pages lower, even pages >= 2 and the last
+ *   page upper, partner(n) = n-3). It has no read effects.
  *
  * Damage model
  * ------------
@@ -35,9 +56,13 @@
  * operations (one per page) and erase operations (one per block). The
  * operation on which the countdown expires is not carried out; instead:
  *
- *   upper-page program -> the target page AND its partner lower page become
- *                         DAMAGED (the paired-page loss described above)
+ *   upper-page program -> the target page AND its partner lower unit become
+ *                         DAMAGED (dist3: the partner page; eo: both pages of
+ *                         the partner lower couple, which share the word line)
  *   lower-page program -> the target page becomes DAMAGED
+ *   eo, either program of the second page of a couple
+ *                      -> the first page of the couple (the other half of the
+ *                         word line) becomes DAMAGED too, if it was programmed
  *   block erase        -> every page of the block becomes ERASED or DAMAGED at
  *                         random (erase_damage_pct), and the block must be
  *                         erased again before it may be programmed
@@ -49,11 +74,18 @@
  * Limits of the model:
  *   - A cut falls between two flash operations: everything before the cut
  *     operation is fully durable, the cut operation itself is fully lost.
- *   - A page is either intact or uncorrectable. There are no weak-but-readable
- *     pages, no bitflips (-EUCLEAN is never returned), no read disturb and no
- *     retention loss.
- *   - An interrupted upper-page program damages exactly its partner lower
- *     page. The pairing above is an assumption about the real chip.
+ *   - A page is either intact or uncorrectable after a cut. There are no
+ *     weak-but-readable pages after a cut, no read disturb and no retention
+ *     loss. Bitflips (-EUCLEAN, data intact) occur only in the two measured
+ *     eo cases above.
+ *   - eo: the damage of an interrupted upper-couple program was NOT measured
+ *     with a real power cut. That it destroys the partner lower couple (both
+ *     pages) follows from the shared cells; that the second half of a word
+ *     line takes the first half with it is inferred the same way. Nothing
+ *     outside the word line is damaged.
+ *   - eo: the open-couple and weak-couple reads are modelled at their worst
+ *     measured level: the open first page is always uncorrectable, its
+ *     partner always reports bitflips at the threshold.
  *
  * Rules checked on every program (a violation logs "SIMMLC RULE VIOLATION"
  * plus a stack trace, and is counted):
@@ -70,10 +102,13 @@
  *   1 MiB al.  data area (writesize bytes per page)
  * Every program, erase and markbad is written through and vfs_fsync()ed
  * before it returns, so the store never lags behind what the MTD user saw.
+ * The header records the pairing model; a store is only reopened with the
+ * model it was created with.
  *
  * Rig-plumbing variants (not for testing mlcguard):
- *   slc_mode=1  export "<name>-slc", type NANDFLASH, using only the lower page
- *               of each pair (erasesize halved) - an ideal SLC-on-MLC baseline
+ *   slc_mode=1  export "<name>-slc", type NANDFLASH, using only the lower pages
+ *               of the pairing model (erasesize halved) - an ideal SLC-on-MLC
+ *               baseline: a cut damages only the target page
  *   slc_part=1  export "<name>-slc" as a kernel MTD_SLC_ON_MLC_EMULATION
  *               partition (exercises mtdcore's own SLC emulation)
  */
@@ -99,8 +134,26 @@
 #include <linux/vmalloc.h>
 
 #define SM_MAGIC	"SIMMLC01"
-#define SM_VERSION	2
+#define SM_VERSION	3	/* 3: pairing model in the header */
 #define SM_NONE		0xffff	/* sm_blk.last_prog: nothing programmed yet */
+
+/* Pairing models ("pairing" parameter, sm_hdr.pairing). */
+enum sm_pairing {
+	SM_PAIR_DIST3	= 0,	/* single pages, distance 3 (the old model) */
+	SM_PAIR_EO	= 1,	/* H27UCG8T2ATR-BC: couples of pages (word line halves) */
+};
+
+/* Bitflips reported for an eo page that reads with bitflips (>= threshold). */
+#define SM_FLIPS	34
+#define SM_THRESHOLD	30
+
+/* What a read of a programmed page returns (enum sm_read_effect). */
+enum sm_read_effect {
+	RD_OK,		/* clean */
+	RD_OPEN,	/* eo: first page of an open upper couple: uncorrectable */
+	RD_PARTNER,	/* eo: lower partner of an open upper couple: bitflips */
+	RD_WEAK,	/* eo: first page of the newest upper couple: bitflips */
+};
 
 /* Operation kinds, as bits of the "cut_kind" mask. */
 #define SM_OP_LOWER	1	/* program of a lower page */
@@ -124,6 +177,7 @@ struct sm_hdr {
 	u32 violations;		/* rule violations so far */
 	u64 total_ops;		/* program + erase ops over all loads */
 	u32 slc_mode;		/* store was created with slc_mode=1 */
+	u32 pairing;		/* enum sm_pairing (version >= 3) */
 };
 
 /* Per-block entry of the backing store's block table. */
@@ -193,6 +247,14 @@ static unsigned int cut_kind = 7;
 module_param(cut_kind, uint, 0644);
 MODULE_PARM_DESC(cut_kind, "Ops that count towards an armed cut: 1 lower-page program, 2 upper-page program, 4 erase (default 7 = all)");
 
+static char *pairing = "eo";
+module_param(pairing, charp, 0444);
+MODULE_PARM_DESC(pairing, "Pairing model: eo = SK Hynix H27UCG8T2ATR-BC as measured (couples of pages, default), dist3 = old single-page distance-3 model");
+
+static unsigned int weak_permille = 16;
+module_param(weak_permille, uint, 0644);
+MODULE_PARM_DESC(weak_permille, "eo: reads per 1000 of the first page of a block's newest upper couple that report bitflips at the threshold (measured: 16)");
+
 static int fresh;
 module_param(fresh, int, 0444);
 MODULE_PARM_DESC(fresh, "1 if the backing store was (re)formatted by this load (read-only)");
@@ -216,94 +278,139 @@ static struct {
 	u64 nr_pages;		/* physical pages */
 	u64 nr_lpages;		/* pages exported to MTD users */
 	u32 lppb;		/* exported pages per block */
+	u32 model;		/* enum sm_pairing */
+	u32 ushift;		/* log2 of the pages per pairing unit (dist3 0, eo 1) */
 	loff_t off_blk, off_state, off_oob, off_data, need_size;
 	struct dentry *dbg_root, *dbg_dir;
 	bool ready;
 	u32 prng;
+	u32 rprng;		/* separate stream for read effects */
 	u32 cut_left;		/* ops until cut, 0 = disarmed */
 	u32 cut_armed;		/* N of the current arming */
 	u64 ops, programs, erases, page_reads, ebadmsg_pages, violations;
+	u64 open_reads, partner_reads, weak_reads;
 } sm;
 
 /* xorshift32: seeded, so that a campaign is reproducible from its seed. */
-static u32 sm_rand(void)
+static u32 sm_xorshift(u32 *state)
 {
-	u32 x = sm.prng;
+	u32 x = *state;
 
 	x ^= x << 13;
 	x ^= x >> 17;
 	x ^= x << 5;
-	sm.prng = x;
+	*state = x;
 	return x;
+}
+
+/* Cut positions and erase damage. */
+static u32 sm_rand(void)
+{
+	return sm_xorshift(&sm.prng);
+}
+
+/*
+ * Read effects draw from their own stream, so that the number of reads does
+ * not move the cut positions.
+ */
+static u32 sm_rand_read(void)
+{
+	return sm_xorshift(&sm.rprng);
 }
 
 /* ---- pairing ------------------------------------------------------------ */
 
+/*
+ * Both models are the distance-3 rule over units of 1 << sm.ushift pages
+ * (see the top of this file). u is a unit index within a block, nu the
+ * number of units per block.
+ */
+static bool d3_is_upper(u32 u, u32 nu)
+{
+	return u == nu - 1 || (u >= 2 && !(u & 1));
+}
+
+static u32 d3_partner(u32 u, u32 nu)
+{
+	if (u == 2)
+		return 0;
+	if (u == nu - 1)
+		return nu - 3;
+	return u - 3;
+}
+
+static u32 sm_units(void)
+{
+	return ppb >> sm.ushift;
+}
+
 /* Is page @pg (index within its block) an upper page? */
 static bool sm_is_upper(u32 pg)
 {
-	return pg == ppb - 1 || (pg >= 2 && !(pg & 1));
+	return d3_is_upper(pg >> sm.ushift, sm_units());
+}
+
+/*
+ * First page of the lower unit that shares its cells with upper page @pg
+ * (dist3: the partner page; eo: the first page of the partner couple).
+ */
+static u32 sm_partner_unit(u32 pg)
+{
+	return d3_partner(pg >> sm.ushift, sm_units()) << sm.ushift;
 }
 
 /* The lower page that shares its cells with upper page @pg. */
 static u32 sm_partner(u32 pg)
 {
-	if (pg == 2)
-		return 0;
-	if (pg == ppb - 1)
-		return ppb - 3;
-	return pg - 3;
-}
-
-/* exported page index -> physical page index */
-static u64 sm_phys(u64 lpage)
-{
-	u32 lp, b;
-
-	if (!slc_mode)
-		return lpage;
-	b = div_u64_rem(lpage, sm.lppb, &lp);
-	return (u64)b * ppb + (lp ? 2 * lp - 1 : 0);
+	return sm_partner_unit(pg) + (pg & ((1u << sm.ushift) - 1));
 }
 
 /*
  * The same pairing in the form the MTD core wants (mtd_pairing_scheme):
  * group 0 = lower pages, group 1 = upper pages, "pair" numbers the cell sets.
+ * Pair q of the unit rule becomes pairs (q << ushift) + offset in the unit.
  */
 static int sm_pair_get_info(struct mtd_info *mtd, int wunit,
 			    struct mtd_pairing_info *info)
 {
+	u32 nu = sm_units(), u, q;
+
 	if (wunit < 0 || wunit >= ppb)
 		return -EINVAL;
-	if (wunit == 0) {
+	u = (u32)wunit >> sm.ushift;
+	if (u == 0) {
 		info->group = 0;
-		info->pair = 0;
-	} else if (wunit == ppb - 1) {
+		q = 0;
+	} else if (u == nu - 1) {
 		info->group = 1;
-		info->pair = (ppb - 2) / 2;
-	} else if (wunit & 1) {
+		q = (nu - 2) / 2;
+	} else if (u & 1) {
 		info->group = 0;
-		info->pair = (wunit + 1) / 2;
+		q = (u + 1) / 2;
 	} else {
 		info->group = 1;
-		info->pair = (wunit - 2) / 2;
+		q = (u - 2) / 2;
 	}
+	info->pair = (q << sm.ushift) | (wunit & ((1u << sm.ushift) - 1));
 	return 0;
 }
 
 static int sm_pair_get_wunit(struct mtd_info *mtd,
 			     const struct mtd_pairing_info *info)
 {
-	int npairs = ppb / 2;
+	u32 nu = sm_units(), q, u;
 
-	if (info->pair < 0 || info->pair >= npairs ||
+	if (info->pair < 0 || info->pair >= ppb / 2 ||
 	    info->group < 0 || info->group > 1)
 		return -EINVAL;
+	q = (u32)info->pair >> sm.ushift;
 	if (info->group == 0)
-		return info->pair ? 2 * info->pair - 1 : 0;
-	if (info->pair == npairs - 1)
-		return ppb - 1;
-	return 2 * info->pair + 2;
+		u = q ? 2 * q - 1 : 0;
+	else if (q == nu / 2 - 1)
+		u = nu - 1;
+	else
+		u = 2 * q + 2;
+	return (u << sm.ushift) | (info->pair & ((1u << sm.ushift) - 1));
 }
 
 static const struct mtd_pairing_scheme sm_pairing = {
@@ -312,7 +419,36 @@ static const struct mtd_pairing_scheme sm_pairing = {
 	.get_wunit = sm_pair_get_wunit,
 };
 
-/* Load-time check that the two descriptions of the pairing agree. */
+/* The upper page whose lower partner is page @pg, or ppb if @pg is upper. */
+static u32 sm_upper_of(u32 pg)
+{
+	struct mtd_pairing_info info;
+
+	if (sm_pair_get_info(NULL, pg, &info) || info.group)
+		return ppb;
+	info.group = 1;
+	return sm_pair_get_wunit(NULL, &info);
+}
+
+/*
+ * The table of the H27UCG8T2ATR-BC as measured, written page by page and
+ * independent of the unit rule above; only used by the self-test.
+ */
+static bool eo_ref_is_upper(u32 pg)
+{
+	if (pg < 4)
+		return false;
+	if (pg >= ppb - 2)
+		return true;
+	return !(pg & 2);
+}
+
+static u32 eo_ref_partner(u32 pg)
+{
+	return (pg < 6 || pg >= ppb - 2) ? pg - 4 : pg - 6;
+}
+
+/* Load-time check that the descriptions of the pairing agree. */
 static int sm_pairing_selftest(void)
 {
 	struct mtd_pairing_info info, lo;
@@ -323,8 +459,15 @@ static int sm_pairing_selftest(void)
 		    sm_pair_get_wunit(NULL, &info) != pg ||
 		    info.group != (int)sm_is_upper(pg))
 			goto bad;
+		if (sm.model == SM_PAIR_EO &&
+		    (eo_ref_is_upper(pg) != sm_is_upper(pg) ||
+		     (sm_is_upper(pg) && eo_ref_partner(pg) != sm_partner(pg))))
+			goto bad;
 		if (info.group == 0) {
 			nlower++;
+			if (sm_upper_of(pg) >= ppb ||
+			    sm_partner(sm_upper_of(pg)) != pg)
+				goto bad;
 			continue;
 		}
 		lo.pair = info.pair;
@@ -339,6 +482,46 @@ static int sm_pairing_selftest(void)
 bad:
 	pr_err("pairing self-test failed at page %u\n", pg);
 	return -EINVAL;
+}
+
+/* exported page index -> physical page index */
+static u64 sm_phys(u64 lpage)
+{
+	struct mtd_pairing_info info = { .group = 0 };
+	u32 lp, b;
+
+	if (!slc_mode)
+		return lpage;
+	/* slc_mode exports the lower pages, in the order of their pairs */
+	b = div_u64_rem(lpage, sm.lppb, &lp);
+	info.pair = lp;
+	return (u64)b * ppb + sm_pair_get_wunit(NULL, &info);
+}
+
+/*
+ * eo read behaviour of the PROGRAMMED page @pg of block @b (top of file).
+ * Called with sm_lock held.
+ */
+static enum sm_read_effect sm_read_effect(u32 b, u32 pg)
+{
+	u64 first = (u64)b * ppb;
+	u32 up;
+
+	if (sm.model != SM_PAIR_EO || slc_mode || (pg & 1))
+		return RD_OK;
+	if (sm_is_upper(pg)) {
+		if (sm.state[first + pg + 1] != PS_PROGRAMMED)
+			return RD_OPEN;
+		if (sm.blk[b].last_prog == pg + 1 && weak_permille &&
+		    sm_rand_read() % 1000 < weak_permille)
+			return RD_WEAK;
+		return RD_OK;
+	}
+	up = sm_upper_of(pg);
+	if (up < ppb && sm.state[first + up] == PS_PROGRAMMED &&
+	    sm.state[first + up + 1] != PS_PROGRAMMED)
+		return RD_PARTNER;
+	return RD_OK;
 }
 
 /* ---- OOB layout --------------------------------------------------------- */
@@ -495,26 +678,54 @@ static void __noreturn sm_power_cut(void)
 	panic("simmlc: emergency_restart() returned");
 }
 
-/*
- * Power cut during the program of page @pg of block @b. Nothing of the new
- * data is stored: the target page becomes DAMAGED, and for an upper page so
- * does its partner lower page, which was programmed (and possibly fsync'ed by
- * the file system) earlier. This second loss is what mlcguard has to repair.
- */
-static void __noreturn sm_cut_program(u32 b, u32 pg)
+/* Mark page @pg of block @b DAMAGED, in memory and in the backing store. */
+static void sm_damage(u32 b, u32 pg)
 {
 	u64 page = (u64)b * ppb + pg;
-	struct sm_blk *bk = &sm.blk[b];
 
 	sm.state[page] = PS_DAMAGED;
 	sm_put_states(page, 1);
-	if (sm_is_upper(pg)) {
-		u64 lp = (u64)b * ppb + sm_partner(pg);
+}
 
-		sm.state[lp] = PS_DAMAGED;
-		sm_put_states(lp, 1);
+/*
+ * Power cut during the program of page @pg of block @b. Nothing of the new
+ * data is stored: the target page becomes DAMAGED, and for an upper page so
+ * does its partner lower page (eo: the partner lower couple), which was
+ * programmed (and possibly fsync'ed by the file system) earlier. This second
+ * loss is what mlcguard has to repair. eo: the second page of a couple also
+ * takes the first one with it (the other half of the same word line).
+ * slc_mode is an ideal SLC: only the target page is damaged.
+ */
+static void __noreturn sm_cut_program(u32 b, u32 pg)
+{
+	struct sm_blk *bk = &sm.blk[b];
+	u64 first = (u64)b * ppb;
+	bool upper = !slc_mode && sm_is_upper(pg);
+	bool half = !slc_mode && sm.model == SM_PAIR_EO && (pg & 1) &&
+		    sm.state[first + pg - 1] == PS_PROGRAMMED;
+	char extra[96] = "";
+	u32 lp, i;
+
+	sm_damage(b, pg);
+	if (half) {
+		sm_damage(b, pg - 1);
+		snprintf(extra, sizeof(extra), ", %u (first half of the word line)",
+			 pg - 1);
+	}
+	if (upper && sm.model == SM_PAIR_EO) {
+		lp = sm_partner_unit(pg);
+		for (i = 0; i < (1u << sm.ushift); i++)
+			sm_damage(b, lp + i);
+		pr_emerg("SIMMLC CUT DAMAGE: upper page program block %u page %u -> damaged pages %u (target)%s, %u and %u (partner lower couple)\n",
+			 b, pg, pg, extra, lp, lp + 1);
+	} else if (upper) {
+		lp = sm_partner(pg);
+		sm_damage(b, lp);
 		pr_emerg("SIMMLC CUT DAMAGE: upper page program block %u page %u -> damaged pages %u (target) and %u (partner lower)\n",
-			 b, pg, pg, sm_partner(pg));
+			 b, pg, pg, lp);
+	} else if (half) {
+		pr_emerg("SIMMLC CUT DAMAGE: lower page program block %u page %u -> damaged pages %u (target) and %u (first half of the word line)\n",
+			 b, pg, pg, pg - 1);
 	} else {
 		pr_emerg("SIMMLC CUT DAMAGE: lower page program block %u page %u -> damaged page %u\n",
 			 b, pg, pg);
@@ -578,7 +789,7 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 	u64 page = (u64)from >> ilog2(writesize);
 	u32 col = from & (writesize - 1);
 	bool failed = false;
-	int ret = 0;
+	int ret = 0, max_flips = 0;
 
 	ops->retlen = 0;
 	ops->oobretlen = 0;
@@ -588,7 +799,9 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 		size_t dl = min_t(size_t, len - ops->retlen, writesize - col);
 		size_t ol = min_t(size_t, ooblen - ops->oobretlen,
 				  oobunit - ooboffs);
+		enum sm_read_effect eff = RD_OK;
 		u64 pp;
+		u32 pg, b;
 		u8 st;
 
 		if (page >= sm.nr_lpages || ooboffs >= oobunit) {
@@ -598,6 +811,13 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 		pp = sm_phys(page);
 		st = sm.state[pp];
 		sm.page_reads++;
+		if (st == PS_PROGRAMMED) {
+			b = div_u64_rem(pp, ppb, &pg);
+			eff = sm_read_effect(b, pg);
+		}
+		/* an open upper page reads like a damaged one */
+		if (eff == RD_OPEN)
+			st = PS_DAMAGED;
 
 		if (dl) {
 			u8 *dst = ops->datbuf + ops->retlen;
@@ -625,8 +845,20 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 			failed = true;
 			mtd->ecc_stats.failed++;
 			sm.ebadmsg_pages++;
+			sm.open_reads += eff == RD_OPEN;
 			if (ops->stats)
 				ops->stats->uncorrectable_errors++;
+		} else if ((eff == RD_PARTNER || eff == RD_WEAK) &&
+			   ops->mode != MTD_OPS_RAW) {
+			/* data intact, bitflips at the threshold: -EUCLEAN */
+			max_flips = SM_FLIPS;
+			mtd->ecc_stats.corrected += SM_FLIPS;
+			if (eff == RD_PARTNER)
+				sm.partner_reads++;
+			else
+				sm.weak_reads++;
+			if (ops->stats)
+				ops->stats->corrected_bitflips += SM_FLIPS;
 		}
 		ops->retlen += dl;
 		ops->oobretlen += ol;
@@ -638,7 +870,8 @@ static int sm_read_oob(struct mtd_info *mtd, loff_t from,
 
 	if (ret)
 		return ret;
-	return failed ? -EBADMSG : 0;
+	/* like a NAND driver: the most bitflips of any page read */
+	return failed ? -EBADMSG : max_flips;
 }
 
 /*
@@ -875,15 +1108,28 @@ MODULE_PARM_DESC(cut_random, "Arm a power cut at a seeded-random op in [1, N] fr
 
 /* ---- debugfs ------------------------------------------------------------ */
 
+/* Page index within its block of physical page @page (ppb is a power of 2). */
+static u32 sm_page_in_block(u64 page)
+{
+	return (u32)page & (ppb - 1);
+}
+
 static int sm_stats_show(struct seq_file *s, void *unused)
 {
-	u64 i, damaged = 0, programmed = 0;
+	u64 i, damaged = 0, programmed = 0, open_couples = 0;
 	u32 b, bad = 0, needs_erase = 0, max_ec = 0;
 
 	mutex_lock(&sm_lock);
 	for (i = 0; i < sm.nr_pages; i++) {
+		u32 pg = sm_page_in_block(i);
+
 		damaged += sm.state[i] == PS_DAMAGED;
 		programmed += sm.state[i] == PS_PROGRAMMED;
+		/* eo: first page of an upper couple whose second page is missing */
+		if (sm.model == SM_PAIR_EO && !slc_mode && !(pg & 1) &&
+		    sm_is_upper(pg) && sm.state[i] == PS_PROGRAMMED &&
+		    sm.state[i + 1] != PS_PROGRAMMED)
+			open_couples++;
 	}
 	for (b = 0; b < blocks; b++) {
 		bad += sm.blk[b].bad;
@@ -892,16 +1138,20 @@ static int sm_stats_show(struct seq_file *s, void *unused)
 	}
 	seq_printf(s, "name %s\nblocks %u\npages_per_block %u\nwritesize %u\noobsize %u\noobfree %u\n",
 		   sm.mtd.name, blocks, ppb, writesize, oobsize, oobfree);
+	seq_printf(s, "pairing %s\nweak_permille %u\n",
+		   sm.model == SM_PAIR_EO ? "eo" : "dist3", weak_permille);
 	seq_printf(s, "fresh %d\nloads %u\ncuts_total %u\nviolations_total %u\ntotal_ops %llu\n",
 		   fresh, sm.hdr.loads, sm.hdr.cuts, sm.hdr.violations,
 		   sm.hdr.total_ops);
 	seq_printf(s, "ops %llu\nprograms %llu\nerases %llu\npage_reads %llu\nebadmsg_pages %llu\nviolations %llu\n",
 		   sm.ops, sm.programs, sm.erases, sm.page_reads,
 		   sm.ebadmsg_pages, sm.violations);
+	seq_printf(s, "open_reads %llu\npartner_reads %llu\nweak_reads %llu\n",
+		   sm.open_reads, sm.partner_reads, sm.weak_reads);
 	seq_printf(s, "cut_armed %u\ncut_left %u\ncut_kind %u\n",
 		   sm.cut_armed, sm.cut_left, cut_kind);
-	seq_printf(s, "pages_programmed %llu\npages_damaged %llu\nblocks_bad %u\nblocks_needs_erase %u\nmax_erase_count %u\n",
-		   programmed, damaged, bad, needs_erase, max_ec);
+	seq_printf(s, "pages_programmed %llu\npages_damaged %llu\nopen_upper_couples %llu\nblocks_bad %u\nblocks_needs_erase %u\nmax_erase_count %u\n",
+		   programmed, damaged, open_couples, bad, needs_erase, max_ec);
 	mutex_unlock(&sm_lock);
 	return 0;
 }
@@ -920,6 +1170,22 @@ static int sm_check_params(void)
 	}
 	if (slc_mode && slc_part) {
 		pr_err("slc_mode and slc_part are mutually exclusive\n");
+		return -EINVAL;
+	}
+	if (sysfs_streq(pairing, "eo")) {
+		sm.model = SM_PAIR_EO;
+		sm.ushift = 1;
+	} else if (sysfs_streq(pairing, "dist3")) {
+		sm.model = SM_PAIR_DIST3;
+		sm.ushift = 0;
+	} else {
+		pr_err("pairing=%s: expected eo or dist3\n", pairing);
+		return -EINVAL;
+	}
+	/* the unit rule needs at least 8 units per block */
+	if ((ppb >> sm.ushift) < 8 || weak_permille > 1000) {
+		pr_err("pairing %s needs at least %u pages per block; weak_permille <= 1000\n",
+		       pairing, 8u << sm.ushift);
 		return -EINVAL;
 	}
 	return 0;
@@ -953,11 +1219,11 @@ static int sm_load_or_format(void)
 		if (sm.hdr.version != SM_VERSION || sm.hdr.blocks != blocks ||
 		    sm.hdr.ppb != ppb || sm.hdr.writesize != writesize ||
 		    sm.hdr.oobsize != oobsize || sm.hdr.oobfree != oobfree ||
-		    sm.hdr.slc_mode != slc_mode) {
-			pr_err("backing store geometry/version/mode mismatch (v%u %ux%ux%u+%u/%u slc_mode=%u); use reformat=1\n",
+		    sm.hdr.slc_mode != slc_mode || sm.hdr.pairing != sm.model) {
+			pr_err("backing store geometry/version/mode mismatch (v%u %ux%ux%u+%u/%u slc_mode=%u pairing=%u); use reformat=1\n",
 			       sm.hdr.version, sm.hdr.blocks, sm.hdr.ppb,
 			       sm.hdr.writesize, sm.hdr.oobsize, sm.hdr.oobfree,
-			       sm.hdr.slc_mode);
+			       sm.hdr.slc_mode, sm.hdr.pairing);
 			return -EINVAL;
 		}
 		ret = sm_pread(sm.blk, blocks * sizeof(struct sm_blk), sm.off_blk);
@@ -984,6 +1250,7 @@ static int sm_load_or_format(void)
 		sm.hdr.oobsize = oobsize;
 		sm.hdr.oobfree = oobfree;
 		sm.hdr.slc_mode = slc_mode;
+		sm.hdr.pairing = sm.model;
 		memset(sm.state, PS_ERASED, sm.nr_pages);
 		for (i = 0; i < blocks; i++) {
 			memset(&sm.blk[i], 0, sizeof(struct sm_blk));
@@ -1030,6 +1297,9 @@ static int __init simmlc_init(void)
 	sm.prng = seed ? seed : get_random_u32();
 	if (!sm.prng)
 		sm.prng = 0x2545f491;
+	sm.rprng = sm.prng ^ 0x5bd1e995;
+	if (!sm.rprng)
+		sm.rprng = 0x2545f491;
 
 	sm.f = filp_open(disk, O_RDWR | O_LARGEFILE, 0);
 	if (IS_ERR(sm.f)) {
@@ -1066,7 +1336,7 @@ static int __init simmlc_init(void)
 	mtd->subpage_sft = 0;
 	mtd->ecc_strength = 40;
 	mtd->ecc_step_size = 1024;
-	mtd->bitflip_threshold = 30;
+	mtd->bitflip_threshold = SM_THRESHOLD;
 	mtd->owner = THIS_MODULE;
 	mtd->_erase = sm_erase;
 	mtd->_read_oob = sm_read_oob;
@@ -1103,10 +1373,11 @@ static int __init simmlc_init(void)
 		sm_arm(1 + sm_rand() % cut_random, "cut_random at load");
 	mutex_unlock(&sm_lock);
 
-	pr_info("MTD '%s'%s: MLC %u blocks x %u pages x %u+%u bytes (%llu MiB exported), oobfree %u, backing %s, fresh %d, load #%u, cuts so far %u, seed %u\n",
+	pr_info("MTD '%s'%s: MLC %u blocks x %u pages x %u+%u bytes (%llu MiB exported), oobfree %u, pairing %s, backing %s, fresh %d, load #%u, cuts so far %u, seed %u\n",
 		name, slc_part ? " (exported as mtdcore SLC-emulation partition '-slc')" :
 		slc_mode ? " (exported as SLC NAND '-slc', lower pages only)" : "",
 		blocks, ppb, writesize, oobsize, mtd->size >> 20, oobfree,
+		sm.model == SM_PAIR_EO ? "eo (H27UCG8T2ATR-BC couples)" : "dist3",
 		disk, fresh, sm.hdr.loads, sm.hdr.cuts, seed);
 	return 0;
 

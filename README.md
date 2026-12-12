@@ -103,15 +103,18 @@ no kernel module is ever loaded on the host: all of that happens inside QEMU.
 ```
 make                      # fetch pinned inputs (76 MB), build modules and initramfs
 make campaign N=50        # 50 boots with power cuts on mlcguard; must pass every boot
+make nocut N=20           # 20 boots without power cuts (regression); must pass every boot
 make control              # the same without protection; succeeds if it FAILS to verify
 make baseline             # the same on ideal SLC, without mlcguard; validates the rig
 make once                 # one interactive boot without a cut (Ctrl-A x quits QEMU)
 make help                 # all targets and variables
 ```
 
-`make campaign` takes `N` (boots), `SEED`, `CUTMAX`, `MODE`, `OUTDIR` and
-`ARGS` (extra kernel arguments). The scripts behind the targets have more
-options; each prints them with `-h`:
+`make campaign` takes `N` (boots), `SEED`, `CUTMAX`, `MODE`, `PAIRING`
+(`eo`, the default, or `dist3`, see the damage model below), `UNIT`
+(`mlcguard`'s `unit_pages`; by default the one that matches the pairing: 2
+for `eo`, 1 for `dist3`), `OUTDIR` and `ARGS` (extra kernel arguments). The
+scripts behind the targets have more options; each prints them with `-h`:
 
 | Script | Purpose |
 |---|---|
@@ -153,9 +156,9 @@ Each campaign writes to `runs/<name>/`:
 - `disk.img`: the simulated flash, for a post-mortem or to continue with `-r`.
 
 ```
-boot  status  verify  commits  cut_op  cut_damage                                          guard_patches  secs
-1     CUT     0       41       2220    lower page program block 60 page 107 -> damaged page 107       0/0  9
-2     CUT     41      31       1317    upper page program block 66 page 60 -> damaged pages 60 (target) and 57 (partner lower)  1/0  8
+boot  status  verify  commits  cut_op  cut_damage                                                                                                  guard_patches  sim_reads  secs
+1     CUT     0       103      5099    upper page program block 68 page 205 -> damaged pages 205 (target), 204 (first half of the word line), 198 and 199 (partner lower couple)  0/0  0/0/0  35
+2     CUT     103     37       1884    upper page program block 78 page 60 -> damaged pages 60 (target), 54 and 55 (partner lower couple)  1/0  0/0/0  29
 ```
 
 | Column | Meaning |
@@ -165,10 +168,12 @@ boot  status  verify  commits  cut_op  cut_damage                               
 | `commits` | operations committed by this boot before the cut |
 | `cut_op`, `cut_damage` | the flash operation the cut landed on, and the pages `simmlc` destroyed |
 | `guard_patches` | `mlcguard` statistics after verification: patches created / patches still live. A patch is a page served from its backup copy; one per boot after a cut is normal. |
+| `sim_reads` | `simmlc` read effects up to the verification (`eo` only): reads of an open upper couple (uncorrectable) / of its lower partner (bitflips) / of a weak newest couple (bitflips) |
 
-Boot 2 above is the interesting case: the cut hit an upper page, so page 57,
-written earlier, was destroyed as well. Boot 3 then has to verify with 72
-commits intact. An upper-page cut followed by a passing boot is one proof of
+(From `./run-campaign.sh -n 4 -s 5 -- rig.cutkind=2`, cuts aimed at upper
+pages.) Both cuts hit an upper couple, so the partner lower couple, written
+earlier, was destroyed as well: pages 198 and 199 in boot 1, which boot 2
+then verified with all 103 commits intact, and pages 54 and 55 in boot 2. An upper-page cut followed by a passing boot is one proof of
 the protection; the campaigns collect a few hundred of them.
 
 [results/RESULTS.md](results/RESULTS.md) has the table of all campaigns run
@@ -177,20 +182,64 @@ so far, with the per-boot summaries next to it.
 ## The damage model and its limits
 
 `simmlc` models a 2-bit MLC NAND with 8 KiB pages and 256 pages per block.
-Within a block, page 0 and the odd pages are lower pages; the even pages from
-2 on, and the last page, are upper pages. The partner of upper page *n* is
-lower page *n* - 3 (page 0 for page 2). `simmlc` registers this pairing with
-the MTD core and checks at load time that both descriptions agree. The
+It has two pairing models, chosen with `PAIRING=` (`make`), `-p`
+(`run-campaign.sh`) or `rig.pairing=` (kernel command line).
+
+### `eo` (default): the SK Hynix H27UCG8T2ATR-BC as measured
+
+This is the chip of the Cubietruck, measured on the board on 2026-12-12
+(design `02b-mlc-design.md` §2.4 of the umbrella repository). Each word line
+is programmed in two halves, so the pages come in **couples** (2j, 2j+1):
+
+| Pages | Role | Partner lower couple |
+|---|---|---|
+| 0-1, 2-3 | lower couple | - |
+| 4k+2, 4k+3 (k ≥ 1) | lower couple | - |
+| 4, 5 | upper couple | 0, 1 |
+| 4k, 4k+1 (2 ≤ k ≤ 63) | upper couple | 4k−6, 4k−5 |
+| 254, 255 | upper couple | 250, 251 |
+
+With a couple as one unit this is the distance-3 rule of the old model over
+128 units per block, which is why `mlcguard` handles the chip with
+`unit_pages=2`. `simmlc` implements both models as that one rule over units
+of 1 or 2 pages, registers it with the MTD core, and checks at load time
+that it agrees with the measured table written out page by page.
+
+Read behaviour, measured and modelled:
+
+- **Open upper couple.** The first page of an upper couple cannot be read
+  until the second page of the couple is programmed: it returns garbage and
+  `-EBADMSG`. Its lower partner page reads correct data with bitflips at the
+  threshold (`-EUCLEAN`). Programming the second page repairs both. This is
+  the failure of the first installation on the board, without any power cut:
+  UBI and UBIFS leave blocks ending on such a page.
+- **Weak newest couple.** The first page of the newest upper couple of a
+  block (nothing programmed after it, which includes the last couple of a
+  full block) reads correct data, but with up to 40 bitflips per 1024 bytes;
+  in 4 of 252 measured reads that was at or above the threshold of 30. Such
+  a read returns `-EUCLEAN` with probability `weak_permille`/1000 (default
+  16, `rig.weak=`). UBI scrubs a block on `-EUCLEAN`; `mlcguard` since
+  `7e6d7d4` does not report it for an open block.
+
+### `dist3`: the old model, kept for comparison
+
+Single pages: page 0 and the odd pages are lower pages; the even pages from
+2 on and the last page are upper pages; the partner of upper page *n* is
+lower page *n* − 3 (page 0 for page 2). No read effects. This was the
+assumption before the chip was measured, and it is wrong for this chip. The
 kernel's own `dist3_pairing_scheme` differs for the last page of a block,
 which it treats as a lower page.
+
+### Power cuts
 
 When the armed countdown expires on a flash operation, that operation is not
 carried out. Instead:
 
 | Cut during | Effect |
 |---|---|
-| upper-page program | target page **and its partner lower page** become unreadable |
+| upper-page program | target page **and its partner lower unit** become unreadable: `eo` both pages of the partner lower couple, `dist3` the partner page |
 | lower-page program | target page becomes unreadable |
+| `eo`: program of the second page of a couple | in addition, the first page of the couple (the other half of the word line) becomes unreadable |
 | block erase | each page of the block ends up erased or unreadable, at random; the block must be erased again |
 
 An unreadable page returns garbage and `-EBADMSG` (uncorrectable ECC error)
@@ -200,24 +249,34 @@ order, if a page is programmed twice, or if a half-erased block is used.
 
 What the model does not cover:
 
+- **The cut damage on the real chip was not measured.** That an interrupted
+  upper-couple program destroys the partner lower couple follows from the
+  shared cells, and that the second half of a word line takes the first half
+  with it is inferred the same way. Neither was observed with a real power
+  cut. Damage outside the word line (neighbouring word lines) is not
+  modelled.
 - **Cuts fall between operations.** Everything before the cut operation is
   fully on flash, and the cut operation is fully lost. A real cut can also
   leave a page partly programmed.
-- **No weak-but-readable pages.** A page is either intact or uncorrectable.
-  On a real chip an interrupted program can leave a page that reads back
-  correctly today and fails later. There are also no bitflips (`-EUCLEAN`
-  never occurs), no read disturb, no retention loss and no factory bad
-  blocks.
-- **The pairing is assumed.** Distance-3 pairing is typical for this class of
-  chip but has not been confirmed on the real device, and a real chip may
-  damage more than the one partner page.
+- **No weak-but-readable pages after a cut.** A page is either intact or
+  uncorrectable after a cut. On a real chip an interrupted program can leave
+  a page that reads back correctly today and fails later. Bitflips occur only
+  in the two measured `eo` cases above, at their worst measured level (the
+  open first page is always uncorrectable, its partner always reports
+  bitflips). There is no read disturb, no retention loss and no factory bad
+  blocks, and no read-retry.
 - **No NAND controller.** The controller driver, its ECC and its OOB layout
-  are not part of the test. The CPU is a single emulated Cortex-A15.
+  are not part of the test (`simmlc` has 128 OOB bytes per page, the chip
+  640). The CPU is a single emulated Cortex-A15.
 - **One writer.** No concurrent readers or writers at the moment of the cut.
 
+`slc_mode` (the ideal-SLC baseline) uses only the lower pages of the chosen
+model, and a cut there damages only the target page.
+
 So a passing campaign shows that `mlcguard`, UBI and UBIFS together recover
-from clean paired-page loss at any operation boundary. It does not replace
-power-cut testing on the real board.
+from clean paired-page loss at any operation boundary, on the pairing the
+chip was measured to have. It does not replace power-cut testing on the
+real board.
 
 ## Controls
 

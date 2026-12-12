@@ -7,6 +7,10 @@ N       ?= 20
 SEED    ?= 1
 CUTMAX  ?= 1500
 MODE    ?= guard
+# simmlc pairing model: eo (the H27UCG8T2ATR-BC as measured) or dist3 (old)
+PAIRING ?= eo
+# mlcguard unit_pages; empty = the one matching PAIRING (eo 2, dist3 1)
+UNIT    ?=
 # extra kernel arguments for the guest, e.g. ARGS="rig.cutkind=4"
 ARGS    ?=
 # campaign output directory; default runs/<mode>-<timestamp>
@@ -16,16 +20,16 @@ CHECKPATCH ?=
 
 IMAGES   := out/initrd.img out/vmlinuz
 SCRIPTS  := $(wildcard *.sh) tools/bench-boot.sh
-CAMPAIGN  = ./run-campaign.sh -n $(N) -s $(SEED) -c $(CUTMAX) $(if $(OUTDIR),-o $(OUTDIR))
+CAMPAIGN  = ./run-campaign.sh -n $(N) -s $(SEED) -c $(CUTMAX) -p $(PAIRING) $(if $(UNIT),-u $(UNIT)) $(if $(OUTDIR),-o $(OUTDIR))
 
-.PHONY: all help fetch build campaign control baseline once check clean distclean
+.PHONY: all help fetch build campaign nocut control baseline once check clean distclean
 
 all: ## fetch the pinned inputs and build everything (the default)
 	./build-all.sh
 
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-	@echo "Variables: N=$(N) SEED=$(SEED) CUTMAX=$(CUTMAX) MODE=$(MODE) OUTDIR= ARGS="
+	@echo "Variables: N=$(N) SEED=$(SEED) CUTMAX=$(CUTMAX) MODE=$(MODE) PAIRING=$(PAIRING) UNIT=$(UNIT) OUTDIR= ARGS="
 
 fetch: ## only download: Debian packages (sha256-pinned) and mlcguard
 	./fetch-debs.sh
@@ -42,6 +46,9 @@ $(IMAGES):
 campaign: $(IMAGES) ## N boots with power cuts; MODE=guard must pass every boot
 	$(CAMPAIGN) -m $(MODE) $(if $(ARGS),-- $(ARGS))
 
+nocut: $(IMAGES) ## N boots without power cuts (regression); MODE=guard must pass every boot
+	$(CAMPAIGN) -N -m $(MODE) $(if $(ARGS),-- $(ARGS))
+
 control: $(IMAGES) ## the same without protection (passthrough); succeeds if it FAILS to verify
 	$(CAMPAIGN) -m passthrough -x $(if $(ARGS),-- $(ARGS))
 
@@ -49,7 +56,7 @@ baseline: $(IMAGES) ## the same on ideal SLC without mlcguard; validates the rig
 	$(CAMPAIGN) -m slcemu $(if $(ARGS),-- $(ARGS))
 
 once: $(IMAGES) ## one interactive boot on a fresh disk, no cut (Ctrl-A x quits)
-	./run-once.sh -f -N -m $(MODE) $(if $(ARGS),-- $(ARGS))
+	./run-once.sh -f -N -m $(MODE) -p $(PAIRING) $(if $(ARGS),-- $(ARGS))
 
 check: ## static checks: shell syntax, shellcheck and checkpatch where available
 	@for f in $(SCRIPTS) config.sh; do bash -n $$f || exit 1; done; echo "bash -n: ok"

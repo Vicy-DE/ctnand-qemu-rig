@@ -7,6 +7,7 @@
 #   -d DISK     disk image (default runs/once/disk.img; created if missing)
 #   -f          recreate the disk image (fresh simulated NAND)
 #   -m MODE     guard (default) | passthrough | direct | slcemu | slcpart
+#   -p PAIRING  simmlc pairing model: eo (default) | dist3
 #   -s SEED     seed (default 1)
 #   -c CUTMAX   random cut within the next CUTMAX ops (default 1500)
 #   -N          no power cut: run a short workload, unmount, power off
@@ -20,11 +21,13 @@ set -euo pipefail
 . "$(dirname "$0")/config.sh"
 
 DISK=$RUNS/once/disk.img FRESHDISK=0 MODE=guard SEED=1 CUTMAX=1500 NOCUT=0 SHELLEND=0 BLOCKS=128 TMO=0
-while getopts "d:fm:s:c:NSb:t:h-:" o; do
+PAIRING=eo
+while getopts "d:fm:p:s:c:NSb:t:h-:" o; do
 	case $o in
 	d) DISK=$OPTARG ;;
 	f) FRESHDISK=1 ;;
 	m) MODE=$OPTARG ;;
+	p) PAIRING=$OPTARG ;;
 	s) SEED=$OPTARG ;;
 	c) CUTMAX=$OPTARG ;;
 	N) NOCUT=1 ;;
@@ -53,7 +56,7 @@ if [ "$FRESHDISK" = 1 ] || [ ! -f "$DISK" ]; then
 	echo "created fresh disk $DISK"
 fi
 
-APPEND="$BASE_APPEND rig.mode=$MODE rig.seed=$SEED rig.boot=0 rig.cutmax=$CUTMAX rig.blocks=$BLOCKS"
+APPEND="$BASE_APPEND rig.mode=$MODE rig.pairing=$PAIRING rig.seed=$SEED rig.boot=0 rig.cutmax=$CUTMAX rig.blocks=$BLOCKS"
 [ "$NOCUT" = 1 ] && APPEND="$APPEND rig.nocut=1"
 [ "$SHELLEND" = 1 ] && APPEND="$APPEND rig.shell=1"
 [ $# -gt 0 ] && APPEND="$APPEND $*"

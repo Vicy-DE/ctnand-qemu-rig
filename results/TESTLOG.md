@@ -15,3 +15,22 @@ One line per test run, in order. Campaign tables are in [RESULTS.md](RESULTS.md)
 | Ideal-SLC baseline | `make baseline N=10 SEED=4` | 10 boots, 10 VERIFY PASS, 10 cuts, 104 s |
 | Fresh clone | `git clone`, `make` (8 min 21 s, download-bound), `make campaign N=20 SEED=11`, `make control N=20 SEED=5` | build: 0 warnings, modcheck OK; campaign: 20 boots, 20 VERIFY PASS, per-boot results identical to the first 20 boots of guard-200-v2; control: VERIFY-FAIL at boot 2 (expected) |
 | Source selection and final build | fresh clone at HEAD: `fetch-mlcguard.sh` with a sibling `../mlcguard`, with `MLCGUARD_SRC`, and pinned; `make build`; `make check`; `make campaign N=3 SEED=3` | all three sources resolve, same source checksum; 0 warnings, modcheck OK; 3 boots, 3 VERIFY PASS, identical to the first smoke campaign |
+
+# Test log of the pairing update (2026-12-12)
+
+`simmlc` gets the pairing of the SK Hynix H27UCG8T2ATR-BC as measured on the
+board (`pairing=eo`, the new default); the old single-page model stays
+available as `pairing=dist3`. `mlcguard` pinned at `7e6d7d4` (write units,
+`unit_pages=2`).
+
+| Test | Command | Result |
+|---|---|---|
+| Module build, W=1 | `make` | `simmlc.ko`, `mlcguard.ko` (sibling checkout `7e6d7d4`): 0 warnings, modcheck `RESULT: OK`; checkpatch on `simmlc.c`: 0 errors, 0 warnings |
+| Static checks | `make check` | `bash -n`, `sh -n`, `py_compile` ok (shellcheck not installed) |
+| Pairing self-test | every `simmlc` load | the unit rule, the MTD pairing scheme and the measured page table (written out page by page) agree for both models, else the load fails |
+| Old model unchanged | `./run-campaign.sh -n 3 -s 3 -p dist3` | 3 boots, 3 VERIFY PASS; cut positions, damaged pages and commit counts identical to the smoke campaign of the cleanup pass (`make campaign N=3 SEED=3`, before this change) |
+| Smoke, new model | `./run-campaign.sh -n 3 -s 3` | 3 boots, 3 VERIFY PASS, 3 lower-couple cuts (each also damaging the first half of its word line) |
+| Ideal SLC on the new model | `./run-campaign.sh -n 3 -s 4 -m slcemu` | 3 boots, 3 VERIFY PASS (lower pages of the `eo` model, page 98 instead of 99 in boot 1) |
+| Kernel slc-mode on the new model | `./run-campaign.sh -n 5 -s 2 -m slcpart -x` | VERIFY-FAIL at boot 2 after one lower-page cut, as on the old model (expected) |
+| `unit_pages=1` on the new model, no cuts | `./run-campaign.sh -n 5 -s 1 -u 1 -N -k` | boot 1 CLEAN, boots 2-5 VERIFY-FAIL `ubiattach failed`: UBI's volume table (LEB 0 of the layout volume: 24576 bytes = pages 2, 3, 4 of the PEB) ends on page 4, the first page of an open upper couple: `error -74 (ECC error)` on both copies, "both volume tables are corrupted"; `sim_reads` 8/2/0. The board's failure, without any power cut |
+| Cuts aimed at upper pages | `./run-campaign.sh -n 4 -s 5 -- rig.cutkind=2` | 4 boots, 4 VERIFY PASS, 4 upper-couple cuts: each destroyed the partner lower couple (198-199, 54-55, 50-51, 22-23), two of them also the first half of their word line; 1 weak read (`sim_reads` 0/0/1 in boot 4) |

@@ -8,6 +8,12 @@
 # Usage: ./run-campaign.sh [options] [-- extra kernel args]
 #   -n BOOTS    number of boots (default 20)
 #   -m MODE     guard (default) | passthrough | slcemu | slcpart | direct
+#   -p PAIRING  simmlc pairing model: eo (default, the H27UCG8T2ATR-BC as
+#               measured) | dist3 (the old single-page model)
+#   -u UNIT     mlcguard unit_pages (default: the one matching the model,
+#               2 for eo, 1 for dist3)
+#   -N          no power cuts: every boot verifies, runs a short workload,
+#               unmounts and powers off (regression run, status CLEAN)
 #   -s SEED     base seed (default 1); boot i uses SEED*1000+i
 #   -c CUTMAX   cut at a random op within the next CUTMAX program/erase ops (default 1500)
 #   -b BLOCKS   simmlc blocks (default 128 = 256 MiB)
@@ -31,10 +37,14 @@ set -euo pipefail
 . "$(dirname "$0")/config.sh"
 
 BOOTS=20 MODE=guard SEED=1 CUTMAX=1500 BLOCKS=128 TMO=600 ODIR= REUSE=0 KEEP=0 DRY=0 EXPECT_FAIL=0
-while getopts "n:m:s:c:b:t:o:rkxDh-:" o; do
+PAIRING=eo UNIT= NOCUT=0
+while getopts "n:m:p:u:Ns:c:b:t:o:rkxDh-:" o; do
 	case $o in
 	n) BOOTS=$OPTARG ;;
 	m) MODE=$OPTARG ;;
+	p) PAIRING=$OPTARG ;;
+	u) UNIT=$OPTARG ;;
+	N) NOCUT=1 ;;
 	s) SEED=$OPTARG ;;
 	c) CUTMAX=$OPTARG ;;
 	b) BLOCKS=$OPTARG ;;
@@ -60,6 +70,14 @@ case $MODE in
 guard | passthrough | direct | slcemu | slcpart) ;;
 *) echo "ERROR: unknown mode '$MODE'" >&2; exit 2 ;;
 esac
+case $PAIRING in
+eo | dist3) ;;
+*) echo "ERROR: unknown pairing '$PAIRING' (eo or dist3)" >&2; exit 2 ;;
+esac
+if [ -z "$UNIT" ]; then
+	case $PAIRING in dist3) UNIT=1 ;; *) UNIT=2 ;; esac
+fi
+is_uint "$UNIT" || { echo "ERROR: -u must be a number, got '$UNIT'" >&2; exit 2; }
 
 need_images || exit 2
 [ "$DRY" = 1 ] || need_qemu || exit 2
@@ -71,11 +89,11 @@ if [ "$REUSE" = 1 ] && [ -f "$DISK" ]; then
 	echo "reusing $DISK"
 else
 	make_disk "$DISK" "$BLOCKS"
-	printf 'boot\tstatus\tverify\tcommits\tcut_op\tcut_damage\tguard_patches\tsecs\tnote\n' >"$SUM"
+	printf 'boot\tstatus\tverify\tcommits\tcut_op\tcut_damage\tguard_patches\tsim_reads\tsecs\tnote\n' >"$SUM"
 fi
 
 append_for() { # boot index
-	echo "$BASE_APPEND rig.mode=$MODE rig.seed=$((SEED * 1000 + $1)) rig.boot=$1 rig.cutmax=$CUTMAX rig.blocks=$BLOCKS${EXTRA:+ $EXTRA}"
+	echo "$BASE_APPEND rig.mode=$MODE rig.pairing=$PAIRING rig.unit=$UNIT rig.seed=$((SEED * 1000 + $1)) rig.boot=$1 rig.cutmax=$CUTMAX rig.blocks=$BLOCKS$([ "$NOCUT" = 1 ] && echo " rig.nocut=1")${EXTRA:+ $EXTRA}"
 }
 
 if [ "$DRY" = 1 ]; then
@@ -89,7 +107,7 @@ if [ "$DRY" = 1 ]; then
 	exit 0
 fi
 
-echo "campaign: $BOOTS boots, mode=$MODE seed=$SEED cutmax=$CUTMAX blocks=$BLOCKS -> $ODIR"
+echo "campaign: $BOOTS boots, mode=$MODE pairing=$PAIRING unit_pages=$UNIT$([ "$NOCUT" = 1 ] && echo " NO CUTS") seed=$SEED cutmax=$CUTMAX blocks=$BLOCKS -> $ODIR"
 cat "$OUT/logs/mlcguard-origin.txt" 2>/dev/null || true
 prev_verified=-1 prev_commits=0 failed=0
 n_pass=0 n_cut=0 n_clean=0 n_fail=0 n_verify_fail=0
@@ -113,6 +131,8 @@ for i in $(seq 1 "$BOOTS"); do
 	note=
 	# mlcguard patches created/live as printed after verify (first stats block)
 	patches=$(awk '/^MLCGUARD-STATS patches_created /{c=$3} /^MLCGUARD-STATS patches_live /{print c "/" $3; exit}' "$log")
+	# simmlc read effects (eo) up to the verification: open/partner/weak
+	simrd=$(awk '/^SIMMLC-STATS open_reads /{o=$3} /^SIMMLC-STATS partner_reads /{p=$3} /^SIMMLC-STATS weak_reads /{print o "/" p "/" $3; exit}' "$log")
 	grep -aq 'RIG: VOLREAD ERROR' "$log" && note="volume read error (see log)"
 
 	if grep -aq 'SIMMLC RULE VIOLATION' "$log"; then
@@ -145,7 +165,7 @@ for i in $(seq 1 "$BOOTS"); do
 	fi
 	[ -n "$verified" ] && n_pass=$((n_pass + 1))
 
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$i" "$status" "${verified:--}" "$commits" "${cut_op:--}" "${cut_damage:--}" "${patches:--}" "$secs" "$note" >>"$SUM"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$i" "$status" "${verified:--}" "$commits" "${cut_op:--}" "${cut_damage:--}" "${patches:--}" "${simrd:--}" "$secs" "$note" >>"$SUM"
 	printf 'boot %3d  %-11s verify=%-5s commits=%-4s cut_op=%-5s patches=%-5s %3ss  %s\n' "$i" "$status" "${verified:--}" "$commits" "${cut_op:--}" "${patches:--}" "$secs" "${note:-$cut_damage}"
 
 	case $status in

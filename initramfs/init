@@ -30,6 +30,12 @@
 #                    ideal SLC baseline that validates the rig itself, no mlcguard
 #       slcpart      UBI on a kernel MTD_SLC_ON_MLC_EMULATION partition of simmlc
 #   CONTROL=passthrough   same as rig.mode=passthrough
+#   rig.pairing=eo|dist3  simmlc's pairing model (default eo: the
+#                    H27UCG8T2ATR-BC as measured; dist3: the old model)
+#   rig.unit=N       mlcguard unit_pages (default: 2 for eo, 1 for dist3,
+#                    i.e. the setting that matches the model)
+#   rig.weak=N       simmlc weak_permille (eo: reads per 1000 of a block's
+#                    newest upper couple that report bitflips; default 16)
 #   rig.seed=N       seed of the workload and of simmlc's cut position (default 1)
 #   rig.boot=N       boot number, only used in messages
 #   rig.cutmax=N     cut at a random op within the next N counted ops (default 1500)
@@ -62,7 +68,7 @@ export LD_LIBRARY_PATH
 say() { echo "RIG: $*"; }
 
 MODE=guard SEED=1 BOOT=0 CUTMAX=1500 NOCUT=0 BLOCKS=128 FILES=32 MAXSIZE=262144
-CUTKIND=7 ITER= POOL=16 GUARDARGS= TRACE=0 SHELL_AT_END=0
+CUTKIND=7 ITER= POOL=16 GUARDARGS= TRACE=0 SHELL_AT_END=0 PAIRING=eo UNIT= WEAK=
 for a in $(cat /proc/cmdline); do
 	case "$a" in
 	CONTROL=passthrough) MODE=passthrough ;;
@@ -79,10 +85,16 @@ for a in $(cat /proc/cmdline); do
 	rig.pool=*) POOL=${a#*=} ;;
 	rig.guardargs=*) GUARDARGS=$(echo "${a#*=}" | tr ',' ' ') ;;
 	rig.trace=1) TRACE=1 ;;
+	rig.pairing=*) PAIRING=${a#*=} ;;
+	rig.unit=*) UNIT=${a#*=} ;;
+	rig.weak=*) WEAK=${a#*=} ;;
 	rig.shell=1) SHELL_AT_END=1 ;;
 	esac
 done
 RANDOM=$SEED
+if [ -z "$UNIT" ]; then
+	case "$PAIRING" in dist3) UNIT=1 ;; *) UNIT=2 ;; esac
+fi
 
 end_boot() {
 	say "END $1"
@@ -107,7 +119,7 @@ print_stats() {
 	done
 }
 
-say "BOOT $BOOT mode=$MODE seed=$SEED cutmax=$CUTMAX kernel=$(uname -r)"
+say "BOOT $BOOT mode=$MODE pairing=$PAIRING unit=$UNIT seed=$SEED cutmax=$CUTMAX kernel=$(uname -r)"
 
 # ---- modules ----------------------------------------------------------------
 MD=/lib/modules/$(uname -r)
@@ -121,7 +133,8 @@ while [ ! -b /dev/vda ]; do
 	sleep 0.05
 done
 
-SIMARGS="disk=/dev/vda blocks=$BLOCKS seed=$SEED"
+SIMARGS="disk=/dev/vda blocks=$BLOCKS seed=$SEED pairing=$PAIRING"
+[ -n "$WEAK" ] && SIMARGS="$SIMARGS weak_permille=$WEAK"
 [ "$MODE" = slcemu ] && SIMARGS="$SIMARGS slc_mode=1"
 [ "$MODE" = slcpart ] && SIMARGS="$SIMARGS slc_part=1"
 [ "$TRACE" = 1 ] && SIMARGS="$SIMARGS trace=1"
@@ -132,7 +145,7 @@ say "simmlc loaded ($SIMARGS) fresh=$FRESH"
 case "$MODE" in
 guard | passthrough)
 	[ -f "$MD/mlcguard.ko" ] || { say "SETUP FAIL mlcguard.ko is not in this initramfs"; end_boot setup-fail; }
-	GA="lower=simmlc name=rootfs pool_blocks=$POOL"
+	GA="lower=simmlc name=rootfs pool_blocks=$POOL unit_pages=$UNIT"
 	[ "$MODE" = passthrough ] && GA="$GA passthrough=1"
 	GA="$GA $GUARDARGS"
 	# shellcheck disable=SC2086
