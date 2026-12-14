@@ -156,6 +156,29 @@ at reboot as the raw NAND layer does, and `run-campaign.sh -E` ends each boot by
 - **nocut-eo-5-fix, guard-eo-30-fix:** regression of the changed `simmlc` and
   `mlcguard` on the existing campaigns.
 
+## `mlcguard` 0.2 (7d42402) as the pin (2026-12-14)
+
+`config.sh` pins `mlcguard` 7d42402 (0.2: reads and writes in pieces of at most
+`lock_units` pages, default 4, the guard lock released between the pieces). The
+module was built from the pinned commit as fetched from GitHub
+(`MLCGUARD_SRC=dl/mlcguard-7d42402... make build`: 0 warnings, modcheck OK,
+`version 0.2`, sources sha256 fa8953c29895449e); every boot logged `lock_units 4`.
+The campaigns behind the 0.2 release (seeds 31, 33, 41, 43, 61, 32, 52, 21) are
+summarised in mlcguard's README.
+
+| Campaign | Mode | `unit_pages` | Boots | Upper-couple cuts | Lower-couple cuts | Erase cuts | Verify failures | Files verified at last boot | Expected | Outcome |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **guard-eo-30-7d42402 (seed 71)** | guard | 2 | **30** | **11** | **19** | 0 | **0** | **522** | PASS | as expected |
+
+- **guard-eo-30-7d42402:** 30 consecutive boots on one simulated flash, 30 cuts:
+  11 on an upper couple, each destroying both pages of the partner lower couple
+  (3 also the first half of their own word line), 19 on a lower couple (12 of
+  them on a second page, taking the first with it). 30 VERIFY PASS, 0
+  programming-order violations; boots 2-30 started with 1 patch. The cut of boot
+  30 was verified by one more boot without a cut on a copy of the flash
+  (guard-eo-30-7d42402-final: VERIFY PASS 545 = 522 + 23, 1 patch, CLEAN).
+  Runtime 245 s.
+
 ## Pairing model `dist3` (old, single pages): 2026-12-10/11, and one comparison of 2026-12-12
 
 | Campaign | Boots | Upper-page cuts | Lower-page cuts | Erase cuts | Verify failures | Files verified at last boot |

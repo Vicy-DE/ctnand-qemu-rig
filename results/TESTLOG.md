@@ -52,3 +52,13 @@ available as `pairing=dist3`. `mlcguard` pinned at `7e6d7d4` (write units,
 | No-cut regression, 621e2a8 | `./run-campaign.sh -n 5 -s 53 -N -o runs/nocut-eo-5-fix` | 5 CLEAN, 5 VERIFY PASS, 69 s |
 | Cut regression, 621e2a8 | `./run-campaign.sh -n 30 -s 54 -o runs/guard-eo-30-fix` | 30 boots, 30 VERIFY PASS, 30 cuts (8 upper couple, 22 lower couple), 0 violations, 242 s |
 | Static checks | `make check`; `checkpatch.pl --no-tree -f simmlc/simmlc.c` | `bash -n`, `sh -n`, `py_compile` ok; checkpatch 0 errors, 0 warnings |
+
+# Test log of the `mlcguard` 0.2 pin (2026-12-14)
+
+`MLCGUARD_COMMIT` in `config.sh`: 621e2a8 -> 7d42402 (0.2, `lock_units`).
+
+| Test | Command | Result |
+|---|---|---|
+| Module build from the pin | `fetch-mlcguard.sh`'s steps into `dl/mlcguard-7d42402...` (fetch by commit id from GitHub, id verified); `MLCGUARD_SRC=<that directory> make build` | `simmlc.ko`, `mlcguard.ko`: 0 warnings, modcheck `RESULT: OK`; `modinfo`: version 0.2, parameter `lock_units` (default 4); sources identical to the sibling checkout at 7d42402 |
+| **Guard campaign, `mlcguard` 7d42402 `unit_pages=2` on `eo`** | `./run-campaign.sh -n 30 -s 71 -o runs/guard-eo-30-7d42402` | **30 boots, 30 VERIFY PASS, 30 cuts (11 upper couple, 19 lower couple), 0 violations**, `lock_units 4` in every boot, 522 records verified at boot 30, 245 s |
+| Last cut of guard-eo-30-7d42402 verified | copy of its `disk.img`, `./run-campaign.sh -r -n 1 -s 7199 -N -o runs/guard-eo-30-7d42402-final` | VERIFY PASS 545 (= 522 + 23), 1 patch, CLEAN |
